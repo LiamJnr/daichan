@@ -1,0 +1,46 @@
+.matchmaking {
+  position: relative;
+  padding: max(22px, env(safe-area-inset-top)) 10px max(32px, env(safe-area-inset-bottom));
+  text-align: center;
+  color: #090909;
+  align-items: center;
+  --diameter: min(300px, 78vw, 35svh);
+  --satellite: clamp(30px, 9vw, 38px);
+}
+.matchmaking .lockup { margin: 0; height: 50px; gap: 4px; flex: none; }
+.matchmaking .lockup img { width: 50px; height: 50px; border-radius: 14px; }
+.matchmaking .online { margin: auto 0 clamp(28px, 5.25svh, 49px); padding-top: 24px; min-height: 48px; }
+.matchmaking b { font-weight: 700; color: var(--purple); }
+.universe { position: relative; width: var(--diameter); aspect-ratio: 1; flex: none; display: grid; place-items: center; }
+.orbit, .orbit svg, .satellite { position: absolute; inset: 0; }
+.orbit { --time: 24s; --way: normal; --counter: reverse; animation: revolution var(--time) linear infinite var(--way); }
+.inner-ring { inset: 14.3%; --time: 16s; --way: reverse; --counter: normal; }
+.satellite { transform: rotate(var(--angle)); }
+.planet { width: var(--satellite); height: var(--satellite); position: absolute; top: 0; left: 50%; transform: translate(-50%,-50%) rotate(calc(-1 * var(--angle))); }
+.upright { width: 100%; height: 100%; border-radius: 50%; border: 2px solid white; background: white; overflow: hidden; animation: revolution var(--time) linear infinite var(--counter); }
+.upright img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.universe .portrait { position: relative; width: 46%; animation: beacon 2.5s ease-out infinite; }
+.universe .portrait img { transform: translate(2%,-6%) scale(.9); }
+.matchmaking h1 { margin: clamp(28px,5.1svh,48px) 0 0; position: relative; }
+.matchmaking:not(.found) h1::after { position: absolute; content: '...'; left: 100%; bottom: 0; animation: ellipsis 1.6s steps(4,end) infinite; }
+.queue-copy { margin: clamp(20px,5.6svh,52px) auto auto; padding-bottom: 36px; max-width: 355px; text-wrap: balance; overflow-wrap: anywhere; }
+.matchmaking .cta { flex: none; }
+.found .orbit, .found .cta { opacity: 0; transition: opacity .3s; }
+.found .portrait { box-shadow: none; animation: none; }
+#app:has(.found) { display: grid; }
+.found, .found + .chat-shell { grid-area: 1 / 1; }
+.found { z-index: 1; }
+.found + .chat-shell { visibility: hidden; }
+@keyframes revolution { from { transform: rotate(0turn); } to { transform: rotate(1turn); } }
+@keyframes beacon { from { box-shadow: 0 0 0 0 rgb(186 245 0 / 70%); } to { box-shadow: 0 0 0 16px rgb(186 245 0 / 0%); } }
+@keyframes ellipsis { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 -33% 0 0); } }
+@media (max-height: 720px) {
+  .matchmaking { padding-block: max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-bottom)); }
+  .matchmaking .online { padding-top: 14px; min-height: 38px; margin-bottom: 26px; }
+  .matchmaking h1 { margin-top: 25px; }
+  .queue-copy { margin-top: 16px; padding-bottom: 20px; font-size: 14px; }
+}
+@media (orientation: landscape) { .matchmaking { --diameter: clamp(220px,35svh,300px); } }
+@media (prefers-reduced-motion: reduce) {
+  .orbit, .upright, .universe .portrait, .matchmaking:not(.found) h1::after { animation: none; }
+}

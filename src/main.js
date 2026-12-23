@@ -1,6 +1,7 @@
 import './style.css';
 import { chanCheck } from './check.js';
 import './onboarding.css';
+import { showSearch, showOnline, revealMatch } from './matchmaking.js';
 
 const icons = {
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
@@ -24,7 +25,9 @@ let screen = 'welcome', socket, partner = '', messages = [], demo = false, timer
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const brand = () => `<div class="brand"><img src="/art/daichan.svg" alt="" width="38" height="38"><span>DaiChan</span></div>`;
 function shell(content, active = '') {
-  app.innerHTML = `<main class="shell ${active}"><header>${brand()}<span class="header-tag"><i></i> ANIME SOCIAL</span></header>${content}</main>`;
+  const html = `<main class="shell ${active}"><header>${brand()}<span class="header-tag"><i></i> ANIME SOCIAL</span></header>${content}</main>`;
+  if (active.includes('chat-shell') && app.querySelector('.found')) app.insertAdjacentHTML('beforeend', html);
+  else app.innerHTML = html;
 }
 function artwork(file) {
   return `<img src="/art/${file}" alt="">`;
@@ -134,9 +137,7 @@ function setup() {
 }
 function waiting(queued = false) {
   screen = 'waiting';
-  shell(`<section class="panel center"><div class="pulse">✦</div><div class="kicker">MATCHMAKING</div><h1>${queued ? 'Finding a fan' : 'Connecting'}<span>.</span></h1>
-  <p>${queued ? 'You’re in the queue. You may meet a previous fan again when it’s quiet.' : 'Waiting for the server to confirm your spot.'}</p>
-  <strong class="presence" role="status">${presence}</strong><button class="secondary" data-action="cancel">Cancel</button><p class="notice" role="status"></p></section>`, 'inner');
+  showSearch(app, escape(alias), queued);
 }
 function resetChat() {
   clearTimeout(typingTimer);
@@ -263,6 +264,7 @@ async function find() {
     if (current !== attempt) return;
     if (data.type === 'presence') {
       presence = data.online + ' online · ' + data.searching + ' searching';
+      showOnline(app, data.online);
       const label = app.querySelector('.presence');
       if (label) label.textContent = presence;
     }
@@ -270,7 +272,14 @@ async function find() {
       clearTimeout(timer);
       resetChat(); round = null; partner = ''; presence = ''; waiting(true);
     }
-    if (data.type === 'matched') { clearTimeout(timer); round = data.round; partner = data.alias; chat(data.conversation, data.topic); }
+    if (data.type === 'matched') {
+      clearTimeout(timer);
+      round = data.round;
+      partner = data.alias;
+      const reveal = revealMatch(app, partner);
+      chat(data.conversation, data.topic);
+      if (reveal) setTimeout(() => reveal.remove(), 1150);
+    }
     if (data.type === 'message' && data.round === round && screen === 'chat') receive(data.text, data.mine === true);
     if (data.type === 'typing' && data.round === round && screen === 'chat') showTyping(data.active);
     if (data.type === 'warning' && screen === 'chat') {
