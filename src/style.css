@@ -15,7 +15,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .shell { width: 100%; min-height: 100dvh; margin: auto; background: var(--paper); display: flex; flex-direction: column; }
 header { padding: 18px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 9px; font-size: 27px; font-weight: 900; letter-spacing: -2px; line-height: 1; }
-.brand-dot, h1 span { color: #648900; }
+.brand img { border-radius: 10px; border: 2px solid black; }
+h1 span { color: #648900; }
 .header-tag, .eyebrow, .issue, .kicker, footer, .art-label { font-size: 10px; font-weight: 800; letter-spacing: 1.3px; }
 .header-tag { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .header-tag i, .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #658d00; display: inline-block; }

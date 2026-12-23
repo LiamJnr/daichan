@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 56 56" fill="none">
+  <defs>
+    <linearGradient id="body" x1="-8" y1="45.5" x2="64" y2="45.5" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C121D9"/><stop offset="1" stop-color="#E978FF"/>
+    </linearGradient>
+    <path id="shape" d="M38 13C43.5228 13 48 17.4772 48 23C48 26.6833 48.9751 31.5649 52.0806 33.5455C59.3987 38.2128 64 44.9755 64 52.5C64 66.5833 47.8823 78 28 78C8.11775 78 -8 66.5833 -8 52.5C-8 44.9756 -3.39895 38.2128 3.91887 33.5455C7.02428 31.5649 8 26.6833 8 23C8 17.4772 12.4772 13 18 13C23.5228 13 28 17.4772 28 23C28 24.1293 27.811 25.2141 27.4653 26.2262C27.3384 26.5976 27.6076 27 28 27C28.3919 27 28.6608 26.598 28.5342 26.2271C28.1885 25.2147 28 24.1295 28 23C28 17.4772 32.4772 13 38 13Z"/>
+    <clipPath id="inside"><use href="#shape"/></clipPath>
+    <clipPath id="lid"><rect x="17" y="29" width="12" height="14" rx="6"/></clipPath>
+    <g id="eye">
+      <g clip-path="url(#lid)">
+        <rect x="17" y="29" width="12" height="14" fill="white"/>
+        <circle cx="25" cy="36" r="4" fill="#020011"/>
+        <path d="M16 27H31V35H16Z" fill="#CA37E2"/>
+        <path d="M16 34H31V35H16Z" fill="black"/>
+        <circle cx="23" cy="39" r="1" fill="#F9FDF4"/>
+      </g>
+      <rect x="17.5" y="29.5" width="11" height="13" rx="5.5" stroke="black"/>
+    </g>
+  </defs>
+  <rect width="56" height="56" fill="white"/>
+  <use href="#shape" fill="url(#body)" stroke="#E28DFF" stroke-width="2" clip-path="url(#inside)"/>
+  <use href="#eye" x="9"/><use href="#eye"/>
+  <path d="M30 45.0359C31.674 46.0024 32.2476 48.143 31.2811 49.817L30.7811 50.683C29.8146 52.357 27.674 52.9306 26 51.9641C24.326 50.9976 23.7524 48.857 24.7189 47.183L25.2189 46.317C26.1854 44.643 28.326 44.0694 30 45.0359Z" fill="#100F0F" stroke="black"/>
+  <path d="M26.0002 48C27.8775 48.0002 29.4523 49.2938 29.883 51.0381C29.6171 51.3079 29.3051 51.5178 28.9689 51.668C28.9873 51.772 29.0002 51.8834 29.0002 52C29.0002 52.5522 28.7762 52.9998 28.5002 53C28.224 53 28.0002 52.5523 28.0002 52C28.0002 51.9727 28.003 51.9457 28.0041 51.9189C27.4138 51.9707 26.8028 51.8502 26.2502 51.5312C25.0513 50.8391 24.5138 49.445 24.8517 48.168C25.2155 48.0592 25.6011 48 26.0002 48Z" fill="#FD9797" stroke="black" stroke-width="2" paint-order="stroke"/>
+</svg>

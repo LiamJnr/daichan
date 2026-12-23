@@ -1,4 +1,5 @@
 import './style.css';
+import './onboarding.css';
 
 const icons = {
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
@@ -12,39 +13,69 @@ const icons = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector('#app');
-const genres = ['Action', 'Romance', 'Fantasy', 'Slice of life', 'Mystery', 'Sci-fi', 'Comedy', 'Horror', 'Sports', 'Adventure'];
+const genres = ['Action', 'Adventure', 'Comedy', 'Mystery', 'Sci-Fi', 'Horror', 'Sports', 'Romance', 'Ecchi', 'Isekai', 'Slice of Life', 'Shonen', 'Fantasy'];
 const names = ['Mochi', 'Yuzu', 'Kumo', 'Hoshi', 'Sora', 'Miso', 'Nori', 'Suki'];
-const alias = sessionStorage.getItem('daichan-alias') || names[Math.floor(Math.random() * names.length)] + Math.floor(100 + Math.random() * 900);
+let alias = sessionStorage.getItem('daichan-alias') || names[Math.floor(Math.random() * names.length)] + Math.floor(100 + Math.random() * 900);
 sessionStorage.setItem('daichan-alias', alias);
 let selected = new Set(JSON.parse(sessionStorage.getItem('daichan-genres') || '[]'));
 let conversation, typingTimer, idleTimer, lastSignal = 0;
 let round, presence = '';
 let screen = 'welcome', socket, partner = '', messages = [], demo = false, timer, attempt = 0;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const brand = () => `<div class="brand"><img src="/mark.svg" alt="" width="38" height="38"><span>DaiChan<span class="brand-dot">.</span></span></div>`;
-const button = (label, action, symbol = 'arrow') => `<button class="primary" data-action="${action}"><span>${label}</span>${icon(symbol)}</button>`;
+const brand = () => `<div class="brand"><img src="/art/daichan.svg" alt="" width="38" height="38"><span>DaiChan</span></div>`;
 function shell(content, active = '') {
   app.innerHTML = `<main class="shell ${active}"><header>${brand()}<span class="header-tag"><i></i> ANIME SOCIAL</span></header>${content}</main>`;
 }
+function artwork(file) {
+  return `<img src="/art/${file}" alt="">`;
+}
+const pointer = '<svg viewBox="0 0 20 22" aria-hidden="true"><path d="M3 4Q3 1 6 3L17 10Q20 13 16 14L11 14L7 19Q5 21 4.5 17Z" fill="currentColor" stroke="white" stroke-width="2"/></svg>';
 function welcome() {
   screen = 'welcome';
-  shell(`<section class="hero">
-    <div class="hero-top"><span class="eyebrow"><i class="live-dot"></i> THE ANIME CHAT CLUB</span><span class="issue">NO. 001</span></div>
-    <div class="art"><span class="art-label">ENCOUNTER!</span><img src="/encounter.svg" alt="Two original anime-inspired characters meeting"><span class="art-stamp">✳</span></div>
-    <div class="hero-copy"><div class="kicker">YOUR PEOPLE ARE HERE</div><h1>Find your<br>anime people<span>.</span></h1>
-    <p>Meet a fellow fan, share your favorite shows, and start a conversation.</p></div>
-    <div class="hero-actions">${button('Start chatting', 'setup')}<div class="reassure">${icon('shield')} <span>Guest access · No account needed · 18+</span></div></div>
-  </section><footer><span>DAICHAN / COMMUNITY</span><button class="text-button" data-action="rules">Community rules</button></footer>`, 'welcome');
+  new Image().src = '/art/guest.jpg';
+  app.innerHTML = `<main class="onboard intro">
+    <div class="sky">
+      <button class="lockup" data-action="rules" aria-label="DaiChan community rules">${artwork('daichan.svg')}DaiChan</button>
+      <div class="friends" aria-hidden="true">
+        <span class="face left">${artwork('gojo.jpg')}</span>
+        <span class="face chan">${artwork('luffy.jpg')}</span>
+        <span class="face right">${artwork('goku.jpg')}</span>
+        <span class="face edge"></span><span class="face edge far"></span>
+        <span class="face you"></span>
+        <span class="tag chan-tag">${pointer}Chan</span>
+        <span class="tag you-tag">${pointer}You</span>
+      </div>
+    </div>
+    <section class="intro-copy">
+      <h1>Find the anime friend you<br> never knew you needed</h1>
+      <p>Meet a fellow fan, share your favorite shows,<br> and start a conversation.</p>
+      <button class="cta" data-action="setup">Start Channing</button>
+    </section>
+  </main>`;
 }
 function setup() {
   screen = 'setup';
-  shell(`<section class="panel"><button class="back" data-action="welcome">${icon('back')} Back</button>
-    <div class="kicker">01 / YOUR PROFILE</div><h1>Pick your vibe<span>.</span></h1>
-    <p>Choose a few genres so we can find fans with shared interests.</p>
-    <div class="identity"><div class="avatar">✦</div><div><small>Your guest alias</small><strong>${escape(alias)}</strong></div></div>
-    <div class="chips">${genres.map(g => `<button class="chip ${selected.has(g) ? 'selected' : ''}" aria-pressed="${selected.has(g)}" data-genre="${g}">${g}</button>`).join('')}</div>
-    <label class="age"><input type="checkbox" id="age"> I confirm I am 18 or older.</label>
-    ${button('Find a fan', 'find')}<p class="notice" role="status"></p></section>`, 'inner');
+  app.innerHTML = `<main class="onboard profile">
+    <h1>What is your anime<br> vibe?</h1>
+    <div class="personal">
+      <div class="portrait">${artwork('guest.jpg')}</div>
+      <label class="alias-card">Your DaiChan alias
+        <input id="alias" value="${escape(alias)}" autocomplete="off" spellcheck="false" maxlength="19" enterkeyhint="done">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2H2v12h12V9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 11V8l6-6 3 3-6 6Zm7-10 1-1 3 3-1 1Z" fill="currentColor"/></svg>
+      </label>
+    </div>
+    <section class="vibes"><p>Select your vibes from the list below</p>
+      <div class="options">${genres.map(g => `<button class="chip ${selected.has(g) ? 'selected' : ''}" aria-pressed="${selected.has(g)}" data-genre="${g}">${g}</button>`).join('')}</div>
+    </section>
+    <div class="profile-end">
+      <p class="notice" role="status"></p>
+      <label class="confirm"><input type="checkbox" id="age">Confirm I am 18 or older</label>
+      <button class="cta" data-action="find">Connect With a Chan</button>
+    </div>
+  </main>`;
+  const field = app.querySelector('#alias');
+  field.onkeydown = e => { if (e.key === 'Enter') field.blur(); };
+  app.querySelector('.profile').oninput = () => { app.querySelector('.notice').textContent = ''; };
 }
 function waiting(queued = false) {
   screen = 'waiting';
@@ -201,6 +232,14 @@ app.addEventListener('click', event => {
   if (action === 'setup') setup();
   if (action === 'cancel') { disconnect(); setup(); }
   if (action === 'find') {
+    const name = app.querySelector('#alias').value.trim();
+    if (!/^[a-zA-Z0-9_]{2,19}$/.test(name)) {
+      app.querySelector('.notice').textContent = 'Use 2–19 letters, numbers or underscores.';
+      app.querySelector('#alias').focus();
+      return;
+    }
+    alias = name;
+    sessionStorage.setItem('daichan-alias', alias);
     if (!app.querySelector('#age').checked) { app.querySelector('.notice').textContent = 'Please confirm you are 18 or older.'; return; }
     find();
   }

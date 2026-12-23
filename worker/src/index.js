@@ -1,4 +1,4 @@
-const GENRES = new Set(['Action', 'Romance', 'Fantasy', 'Slice of life', 'Mystery', 'Sci-fi', 'Comedy', 'Horror', 'Sports', 'Adventure']);
+const GENRES = new Set(['Action', 'Adventure', 'Comedy', 'Mystery', 'Sci-Fi', 'Horror', 'Sports', 'Romance', 'Ecchi', 'Isekai', 'Slice of Life', 'Shonen', 'Fantasy']);
 const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 const encode = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
 async function sign(id, secret) {
@@ -66,11 +66,11 @@ export class MatchService {
     if (!data || typeof data !== 'object') return;
     const a = this.attachment(ws);
     if (data.type === 'join' && a.state === 'new') {
-      if (data.adult !== true || typeof data.alias !== 'string' || !/^[a-zA-Z]{2,16}[0-9]{3}$/.test(data.alias)) {
+      if (data.adult !== true || typeof data.alias !== 'string' || !/^[a-zA-Z0-9_]{2,19}$/.test(data.alias)) {
         this.send(ws, { type: 'error', message: 'Invalid guest profile.' }); return ws.close(1008, 'Invalid profile');
       }
       a.alias = data.alias;
-      a.genres = Array.isArray(data.genres) ? data.genres.filter(g => GENRES.has(g)).slice(0, 10) : [];
+      a.genres = Array.isArray(data.genres) ? [...new Set(data.genres.filter(g => GENRES.has(g)))] : [];
       a.version = data.version;
       a.echo = data.echo === true;
       return this.ctx.blockConcurrencyWhile(async () => {
