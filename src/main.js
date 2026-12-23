@@ -17,6 +17,7 @@ const names = ['Mochi', 'Yuzu', 'Kumo', 'Hoshi', 'Sora', 'Miso', 'Nori', 'Suki']
 const alias = sessionStorage.getItem('daichan-alias') || names[Math.floor(Math.random() * names.length)] + Math.floor(100 + Math.random() * 900);
 sessionStorage.setItem('daichan-alias', alias);
 let selected = new Set(JSON.parse(sessionStorage.getItem('daichan-genres') || '[]'));
+let round, presence = '';
 let screen = 'welcome', socket, partner = '', messages = [], demo = false, timer, attempt = 0;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const brand = () => `<div class="brand"><img src="/mark.svg" alt="" width="38" height="38"><span>DaiChan<span class="brand-dot">.</span></span></div>`;
@@ -44,19 +45,19 @@ function setup() {
     <label class="age"><input type="checkbox" id="age"> I confirm I am 18 or older.</label>
     ${button('Find a fan', 'find')}<p class="notice" role="status"></p></section>`, 'inner');
 }
-function waiting() {
+function waiting(queued = false) {
   screen = 'waiting';
-  shell(`<section class="panel center"><div class="pulse">✦</div><div class="kicker">MATCHMAKING</div><h1>Finding a fan<span>.</span></h1>
-  <p>Looking for someone to chat with. Shared interests help us match you.</p>
-  <button class="secondary" data-action="cancel">Cancel</button><p class="notice" role="status"></p></section>`, 'inner');
+  shell(`<section class="panel center"><div class="pulse">✦</div><div class="kicker">MATCHMAKING</div><h1>${queued ? 'Finding a fan' : 'Connecting'}<span>.</span></h1>
+  <p>${queued ? 'You’re in the queue. You may meet a previous fan again when it’s quiet.' : 'Waiting for the server to confirm your spot.'}</p>
+  <strong class="presence" role="status">${presence}</strong><button class="secondary" data-action="cancel">Cancel</button><p class="notice" role="status"></p></section>`, 'inner');
 }
 function chat() {
   screen = 'chat';
   shell(`<section class="chat-panel"><div class="chat-head"><div class="avatar">✦</div><div><small>${demo ? 'Local preview' : 'Connected'}</small><strong>${escape(partner)}</strong></div>
   <button class="icon-button" data-action="report" aria-label="Report or block">${icon('flag')}</button></div>
-  <div class="messages" role="log" aria-live="polite"></div>
+  <small class="presence">${presence}</small><div class="messages" role="log" aria-live="polite"></div>
   <form class="composer"><input name="message" aria-label="Message" placeholder="Say hello…" maxlength="1000" autocomplete="off" required><button class="icon-button" aria-label="Send">${icon('send')}</button></form>
-  <button class="secondary next" data-action="next">${icon('next')} Next fan</button></section>`, 'inner chat-shell');
+  <div style="display:flex;gap:10px"><button class="secondary next" data-action="next">${icon('next')} Next fan</button><button class="text-button" data-action="cancel">Leave</button></div></section>`, 'inner chat-shell');
   drawMessages();
 }
 function drawMessages() {
@@ -67,8 +68,9 @@ function drawMessages() {
 }
 function disconnect() {
   attempt++;
+  round = null; presence = ''; messages = [];
   clearTimeout(timer);
-  if (socket) { socket.onclose = null; socket.onerror = null; socket.close(); socket = null; }
+  if (socket) { socket.onmessage = socket.onopen = socket.onclose = null; socket.onerror = null; socket.close(); socket = null; }
   demo = false;
 }
 async function find() {
@@ -87,19 +89,30 @@ async function find() {
   const url = new URL('/api/socket', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(url);
-  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', alias, genres: [...selected], adult: true }));
+  timer = setTimeout(() => fail(), 15000);
+  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', version: 2, alias, genres: [...selected], adult: true }));
   socket.onmessage = event => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
-    if (data.type === 'matched') { partner = data.alias; messages = []; chat(); }
-    if (data.type === 'message' && screen === 'chat') { messages.push({ text: data.text, mine: false }); drawMessages(); }
+    if (current !== attempt) return;
+    if (data.type === 'presence') {
+      presence = data.online + ' online · ' + data.searching + ' searching';
+      const label = app.querySelector('.presence');
+      if (label) label.textContent = presence;
+    }
+    if (data.type === 'queued') {
+      clearTimeout(timer);
+      round = null; messages = []; partner = ''; presence = ''; waiting(true);
+    }
+    if (data.type === 'matched') { clearTimeout(timer); round = data.round; partner = data.alias; messages = []; chat(); }
+    if (data.type === 'message' && data.round === round && screen === 'chat') { messages.push({ text: data.text, mine: false }); drawMessages(); }
     if (data.type === 'warning' && screen === 'chat') {
       messages.push({ text: data.message, mine: false }); drawMessages();
     }
-    if (data.type === 'ended') { disconnect(); waiting(); app.querySelector('.notice').textContent = 'Your partner left. Find another fan to continue.'; app.querySelector('.secondary').textContent = 'Back to profile'; }
+    if (data.type === 'ended') find();
     if (data.type === 'error') { disconnect(); setup(); app.querySelector('.notice').textContent = data.message || 'Unable to connect.'; }
   };
   const fail = () => {
-    if (screen !== 'waiting' && screen !== 'chat') return;
+    if (current !== attempt || (screen !== 'waiting' && screen !== 'chat')) return;
     disconnect(); setup();
     app.querySelector('.notice').innerHTML = 'Chat service is unavailable. Try again or <button class="text-button" data-action="demo">explore local preview</button>.';
   };
@@ -123,7 +136,11 @@ app.addEventListener('click', event => {
     if (!app.querySelector('#age').checked) { app.querySelector('.notice').textContent = 'Please confirm you are 18 or older.'; return; }
     find();
   }
-  if (action === 'next') { if (demo) { messages = []; partner = names[Math.floor(Math.random() * names.length)] + ' Fan'; chat(); } else find(); }
+  if (action === 'next') { if (demo) { messages = []; partner = names[Math.floor(Math.random() * names.length)] + ' Fan'; chat(); } else if (socket?.readyState === WebSocket.OPEN && round) {
+    socket.send(JSON.stringify({ type: 'next', round }));
+    messages = []; round = null; presence = ''; waiting();
+    timer = setTimeout(find, 15000);
+  } else find(); }
   if (action === 'demo') { demo = true; partner = 'Yuzu Fan'; messages = []; chat(); }
   if (action === 'rules') {
     shell(`<section class="panel"><button class="back" data-action="welcome">${icon('back')} Back</button><div class="kicker">COMMUNITY</div><h1>Chat kindly<span>.</span></h1><p>DaiChan is for adults 18 and older. Respect boundaries, avoid harassment and hate, and keep personal information private. Use Block or Report if a conversation feels unsafe.</p></section>`, 'inner');
@@ -137,7 +154,7 @@ app.addEventListener('click', event => {
       if (!control) return;
       if (control !== 'close') {
         if (!demo && socket?.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: control }));
+          socket.send(JSON.stringify({ type: control, round }));
           socket.onclose = null;
           // Let the server process the report before closing.
           const old = socket; socket = null; setTimeout(() => old.close(), 500);
@@ -155,7 +172,7 @@ app.addEventListener('submit', event => {
   const input = event.target.elements.message, text = input.value.trim();
   if (!text) return;
   if (!demo && socket?.readyState !== WebSocket.OPEN) return;
-  if (!demo) socket.send(JSON.stringify({ type: 'message', text }));
+  if (!demo) socket.send(JSON.stringify({ type: 'message', text, round }));
   messages.push({ text, mine: true }); input.value = ''; drawMessages();
   if (demo) setTimeout(() => { if (screen === 'chat' && demo) { messages.push({ text: 'This is a local preview. Connect the API to meet a real fan!', mine: false }); drawMessages(); } }, 500);
 });

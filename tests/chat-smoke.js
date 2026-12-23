@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-const base = process.env.TEST_URL || 'http://127.0.0.1:5173';
+const base = process.argv[2] || process.env.TEST_URL || 'http://127.0.0.1:5173';
 async function guest(alias) {
   const response = await fetch(base + '/api/session', { method: 'POST', headers: { Origin: base } });
   assert.equal(response.status, 200, 'session creation');
@@ -15,27 +15,70 @@ async function guest(alias) {
     ws.addEventListener('open', resolve, { once: true });
     ws.addEventListener('error', reject, { once: true });
   });
-  ws.send(JSON.stringify({ type: 'join', alias, genres: ['Fantasy'], adult: true }));
-  return { ws, events };
+  ws.send(JSON.stringify({ type: 'join', version: 2, alias, genres: ['Fantasy'], adult: true }));
+  return { ws, events, alias };
 }
 async function waitFor(events, type) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 180; i++) {
     const event = events.find(e => e.type === type);
-    if (event) return event;
+    if (event) { events.splice(0, events.indexOf(event) + 1); return event; }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error('Timed out waiting for ' + type);
 }
+async function pair(x,y) {
+  const left = await waitFor(x.events, 'matched');
+  assert.equal(left.alias, y.alias);
+  const right = await waitFor(y.events, 'matched');
+  assert.equal(right.alias, x.alias);
+  assert.ok(left.round);
+  assert.equal(left.round, right.round);
+  x.round = y.round = left.round;
+}
+function send(x, type, text) {
+  x.ws.send(JSON.stringify({ type, round: x.round, text }));
+}
 const a = await guest('Mochi123');
 const b = await guest('Yuzu456');
+let c;
 try {
-  assert.equal((await waitFor(a.events, 'matched')).alias, 'Yuzu456');
-  await waitFor(b.events, 'matched');
-  a.ws.send(JSON.stringify({ type: 'message', text: 'Hello from DaiChan!' }));
-  assert.equal((await waitFor(b.events, 'message')).text, 'Hello from DaiChan!');
-  b.ws.send(JSON.stringify({ type: 'report' }));
-  await waitFor(a.events, 'ended');
-  console.log('Chat smoke test passed.');
+  await pair(a,b);
+  c = await guest('Sora789');
+  const counts = await waitFor(c.events, 'presence');
+  assert.equal(counts.online, 3);
+  assert.equal(counts.searching, 1);
+  const first = a.round;
+  send(a, 'next');
+  send(a, 'message', 'stale');
+  await pair(a,c);
+  send(a, 'message', 'fresh');
+  assert.equal((await waitFor(c.events, 'message')).text, 'fresh');
+  send(a, 'next');
+  await pair(b,c);
+  send(c, 'next');
+  await pair(a,b);
+  assert.notEqual(first, a.round);
+  await waitFor(c.events, 'queued');
+  c.ws.close();
+  a.events.length = 0;
+  send(a, 'next');
+  await waitFor(a.events, 'queued');
+  const start = Date.now();
+  await pair(a,b);
+  assert.ok(Date.now() - start >= 8500);
+  a.events.length = 0;
+  if (['localhost','127.0.0.1'].includes(new URL(base).hostname)) {
+    send(b, 'report');
+    await waitFor(a.events, 'queued');
+    const d = await guest('Test123');
+    await pair(a,d);
+    d.ws.close();
+    await waitFor(a.events, 'queued');
+  } else {
+    b.ws.close();
+    await waitFor(a.events, 'queued');
+  }
+  console.log('Three guests, rotation, stale messages, presence and timed rematching passed.');
 } finally {
-  a.ws.close(); b.ws.close();
+  a.ws.close(); b.ws.close(); c?.ws.close();
 }

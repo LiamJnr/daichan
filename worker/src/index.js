@@ -71,10 +71,14 @@ export class MatchService {
       }
       a.alias = data.alias;
       a.genres = Array.isArray(data.genres) ? data.genres.filter(g => GENRES.has(g)).slice(0, 10) : [];
-      a.state = 'waiting'; ws.serializeAttachment(a);
-      await this.match(ws); return;
+      a.version = data.version;
+      return this.ctx.blockConcurrencyWhile(async () => {
+        this.queue(ws, a);
+        await this.match();
+      });
     }
-    if (a.state !== 'matched') return;
+    if (a.state !== 'matched' || (a.version === 2 && data.round !== a.round)) return;
+    if (data.type === 'next') return this.end(ws, true);
     if (data.type === 'message') {
       const now = Date.now();
       if (now - a.window > 10000) { a.window = now; a.sent = 0; }
@@ -82,10 +86,10 @@ export class MatchService {
       if (typeof data.text !== 'string') return;
       const text = data.text.trim().slice(0, 1000);
       if (!text) return;
-      a.recent.push(text.slice(0, 200)); a.recent = a.recent.slice(-3);
+      a.recent.push(text.slice(0, 150)); a.recent = a.recent.slice(-3);
       ws.serializeAttachment(a);
       const peer = this.peer(ws);
-      if (peer) this.send(peer, { type: 'message', text });
+      if (peer) this.send(peer, { type: 'message', text, round: a.round });
       return;
     }
     if (data.type === 'block' || data.type === 'report') {
@@ -101,39 +105,85 @@ export class MatchService {
           });
         }
       }
-      this.end(ws); ws.close(1000, 'Conversation ended');
+      await this.end(ws); ws.close(1000, 'Conversation ended');
     }
   }
-  async match(ws) {
-    const a = this.attachment(ws);
-    const candidates = this.ctx.getWebSockets().filter(s => s !== ws && this.attachment(s)?.state === 'waiting');
-    const ranked = candidates.map(s => {
-      const b = this.attachment(s);
-      return { s, b, score: b.genres.filter(g => a.genres.includes(g)).length };
-    }).sort((x, y) => y.score - x.score);
-    for (const { s, b } of ranked) {
-      if (a.id === b.id) continue;
-      const [ab, ba] = await Promise.all([this.ctx.storage.get('blocks:' + a.id), this.ctx.storage.get('blocks:' + b.id)]);
-      if (ab?.includes(b.id) || ba?.includes(a.id)) continue;
-      // Recheck after storage reads in case either socket disconnected.
-      if (this.attachment(ws)?.state !== 'waiting' || this.attachment(s)?.state !== 'waiting' || ws.readyState !== 1 || s.readyState !== 1) continue;
-      a.state = b.state = 'matched'; a.peer = b.connection; b.peer = a.connection;
-      ws.serializeAttachment(a); s.serializeAttachment(b);
-      this.send(ws, { type: 'matched', alias: b.alias });
-      this.send(s, { type: 'matched', alias: a.alias });
-      return;
-    }
+  queue(ws, a, since = Date.now()) {
+    Object.assign(a, { state: 'waiting', since, peer: null, round: null, recent: [] });
+    ws.serializeAttachment(a);
+    this.send(ws, { type: 'queued' });
   }
-  end(ws) {
-    const a = this.attachment(ws);
-    if (!a || a.state === 'ended') return;
-    const peer = this.peer(ws);
-    if (a) { a.state = 'ended'; ws.serializeAttachment(a); }
-    if (peer) {
-      const b = this.attachment(peer); b.state = 'ended'; peer.serializeAttachment(b);
-      this.send(peer, { type: 'ended' }); try { peer.close(1000, 'Partner left'); } catch {}
+  async match() {
+    const active = this.ctx.getWebSockets().filter(s => s.readyState === 1)
+      .map(ws => ({ ws, a: this.attachment(ws) }))
+      .filter(({ a }) => ['matched', 'waiting'].includes(a.state));
+    const queue = active.filter(({ a }) => a.state === 'waiting').sort((x,y) => x.a.since - y.a.since);
+    const blocks = new Map();
+    const blocked = async id => {
+      if (!blocks.has(id)) blocks.set(id, await this.ctx.storage.get('blocks:' + id) || []);
+      return blocks.get(id);
+    };
+    let retry = Infinity;
+    for (const left of queue) {
+      const a = left.a;
+      if (a.state !== 'waiting') continue;
+      const eligible = [];
+      for (const right of queue) {
+        const b = right.a;
+        if (b.state !== 'waiting' || a.id === b.id) continue;
+        if ((await blocked(a.id)).includes(b.id) || (await blocked(b.id)).includes(a.id)) continue;
+        const recent = a.history?.includes(b.id) || b.history?.includes(a.id);
+        const until = Math.max(a.last === b.id ? a.until : 0, b.last === a.id ? b.until : 0);
+        if (until > Date.now()) { retry = Math.min(retry, until); continue; }
+        eligible.push({ right, recent: Number(!!recent), overlap: b.genres.filter(g => a.genres.includes(g)).length });
+      }
+      eligible.sort((x,y) => x.recent - y.recent || x.right.a.since - y.right.a.since || y.overlap - x.overlap);
+      if (!eligible.length) continue;
+      const { right } = eligible[0];
+      const round = crypto.randomUUID();
+      for (const [self, other] of [[left,right], [right,left]]) {
+        const u = self.a, v = other.a;
+        u.history = [v.id, ...(u.history || []).filter(id => id !== v.id)].slice(0, 5);
+        Object.assign(u, { state: 'matched', peer: v.connection, round });
+        self.ws.serializeAttachment(u);
+        this.send(self.ws, { type: 'matched', alias: v.alias, round });
+      }
     }
+    if (Number.isFinite(retry)) await this.ctx.storage.setAlarm(retry);
+    const online = new Set(active.map(x => x.a.id)).size;
+    const searching = new Set(active.filter(x => x.a.state === 'waiting').map(x => x.a.id)).size;
+    for (const {ws} of active) this.send(ws, { type: 'presence', online, searching });
   }
-  webSocketClose(ws) { this.end(ws); }
-  webSocketError(ws) { this.end(ws); try { ws.close(1011, 'Connection error'); } catch {} }
+  alarm() { return this.ctx.blockConcurrencyWhile(() => this.match()); }
+  end(ws, skip = false) {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const a = this.attachment(ws);
+      if (!a || a.state === 'ended') return;
+      const peer = this.peer(ws), b = peer && this.attachment(peer);
+      const now = Date.now();
+      const until = now + 10000;
+      if (skip && b) {
+        Object.assign(a, { last: b.id, until });
+        this.queue(ws, a, now);
+      } else {
+        a.state = 'ended';
+        ws.serializeAttachment(a);
+      }
+      if (b && b.peer === a.connection && b.state === 'matched') {
+        if (b.version === 2 && peer.readyState === 1) {
+          Object.assign(b, { last: a.id, until });
+          // Break same-millisecond ties in favor of the guest who tapped Next.
+          this.queue(peer, b, now + 0.5);
+        } else {
+          b.state = 'ended';
+          peer.serializeAttachment(b);
+          this.send(peer, { type: 'ended' });
+          try { peer.close(1000, 'Partner left'); } catch {}
+        }
+      }
+      await this.match();
+    });
+  }
+  webSocketClose(ws) { return this.end(ws); }
+  async webSocketError(ws) { await this.end(ws); try { ws.close(1011, 'Connection error'); } catch {} }
 }
