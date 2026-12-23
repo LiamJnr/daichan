@@ -1,7 +1,7 @@
 import './check.css';
 
-export function chanCheck(app, topics, back, connect) {
-  let topic = '', challenge, answers, index, countdown;
+export function chanCheck(app, topic, back, connect) {
+  let challenge, answers, index, countdown;
   const art = { Naruto: null, 'One Piece': 'luffy', 'Jujutsu Kaisen': 'gojo', 'Dragon Ball': 'goku' };
   function frame(content, action, label, disabled = false) {
     app.innerHTML = `<main class="onboard check">
@@ -14,15 +14,6 @@ export function chanCheck(app, topics, back, connect) {
     app.querySelector('h1').tabIndex = -1;
     app.querySelector('h1').focus({preventScroll:true});
     app.querySelector('.check').onclick = click;
-  }
-  function choose() {
-    challenge = null;
-    frame(`<div class="check-art" aria-hidden="true">
-      ${['gojo','luffy','goku'].map(name=>`<img src="/art/${name}.jpg" alt="">`).join('')}
-      </div><h1>Pick your anime</h1>
-      <p class="check-info">Get 2 of 3 right to meet a Chan.<br>Take your time.</p>
-      <div class="shows">${topics.map((name,i)=>`<button data-topic="${i}" aria-pressed="${topic===name}">${name}</button>`).join('')}</div>`,
-      'start','Start Chan Check', !topic);
   }
   function question() {
     const card = challenge.cards[index];
@@ -67,12 +58,12 @@ export function chanCheck(app, topics, back, connect) {
       const res = await fetch('/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
       const data = await res.json();
       if (res.status===429) {
-        if (challenge) choose();
-        else { root.querySelectorAll('button').forEach(b=>b.disabled=false); status.textContent=''; }
+        root.querySelectorAll('button').forEach(b=>b.disabled=false);
+        status.textContent='';
         cooldown(data.retry);
       } else if (res.status===409) {
-        choose();
-        app.querySelector('.check [role=status]').textContent='Start a fresh check to continue.';
+        back();
+        app.querySelector('.profile [role=status]').textContent='Start a fresh check to continue.';
       } else if (res.status===401) back();
       else if (!res.ok) throw Error();
       else if (data.cards) { challenge=data; answers=[]; index=0; question(); }
@@ -85,10 +76,9 @@ export function chanCheck(app, topics, back, connect) {
   function click(e) {
     const button=e.target.closest('button');
     if (!button || button.disabled) return;
-    const {step,topic:choice,answer}=button.dataset;
-    if (choice != null || answer != null) {
-      if (choice != null) topic=topics[Number(choice)];
-      else answers[index]=Number(answer);
+    const {step,answer}=button.dataset;
+    if (answer != null) {
+      answers[index]=Number(answer);
       button.parentElement.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===button));
       if (!countdown) app.querySelector('.check .cta').disabled=false;
       return;
@@ -97,7 +87,7 @@ export function chanCheck(app, topics, back, connect) {
     if (step==='back') {
       if (!challenge) back();
       else if (button.closest('main').querySelector('.answers') && index>0) { index--; question(); }
-      else choose();
+      else back();
     }
     if (step==='connect') connect();
     if (step==='retry' || step==='start') request({topic});
@@ -106,5 +96,6 @@ export function chanCheck(app, topics, back, connect) {
       else { index++; question(); }
     }
   }
-  choose();
+  frame(`<div class="outcome"><div class="quiz-icon"><img src="/art/daichan.svg" alt=""></div><h1>${topic}</h1></div>`, 'start', 'Start Chan Check');
+  request({topic});
 }

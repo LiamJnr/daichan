@@ -4,7 +4,7 @@ import { bank } from '../worker/src/questions.js';
 
 const base = process.argv[2] || process.env.TEST_URL || 'http://127.0.0.1:5173';
 async function guest(alias) {
-  const response = await fetch(base + '/api/session', { method: 'POST', headers: { Origin: base } });
+  const response = await fetch(base + '/api/session', { method: 'POST', headers: { Origin: base }, body: JSON.stringify({adult:true}) });
   assert.equal(response.status, 200, 'session creation');
   const cookie = response.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie, 'session cookie');
@@ -26,7 +26,7 @@ async function guest(alias) {
     ws.addEventListener('open', resolve, { once: true });
     ws.addEventListener('error', reject, { once: true });
   });
-  ws.send(JSON.stringify({ type: 'join', version: 2, alias, genres: ['Fantasy'], adult: true }));
+  ws.send(JSON.stringify({ type: 'join', version: 2, alias, adult: true }));
   return { ws, events, alias };
 }
 async function waitFor(events, type) {

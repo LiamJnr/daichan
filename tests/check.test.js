@@ -42,10 +42,13 @@ test('Grading, single-use submissions, rate limits and retry', async () => {
 test('The Worker rejects matchmaking with no pass or a pass from another guest', async () => {
   const env = { SESSION_SECRET: crypto.randomUUID() };
   const base='https://example.com/api/';
-  const post = (path, cookie='',data={})=>worker.fetch(new Request(base+path,{
+  const post = (path, cookie='',data={adult:true})=>worker.fetch(new Request(base+path,{
     method:'POST', headers:{Cookie:cookie, Origin:'https://example.com'},body:JSON.stringify(data)
   }),env);
   const cookie = r=>r.headers.get('set-cookie').split(';')[0];
+  for (const body of [{}, {adult:false}, {adult:'true'}]) {
+    assert.equal((await post('session','',body)).status,403);
+  }
   const a=cookie(await post('session')), b=cookie(await post('session'));
   const socket = Cookie=>worker.fetch(new Request(base+'socket',{headers:{Cookie,Origin:'https://example.com',Upgrade:'websocket'}}),env);
   assert.equal((await socket(a)).status,403);

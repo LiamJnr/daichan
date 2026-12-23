@@ -1,7 +1,19 @@
 import { topics } from './questions.js';
 import { check } from './check.js';
 
-const GENRES = new Set(['Action', 'Adventure', 'Comedy', 'Mystery', 'Sci-Fi', 'Horror', 'Sports', 'Romance', 'Ecchi', 'Isekai', 'Slice of Life', 'Shonen', 'Fantasy']);
+// A passed show is a soft preference. General Anime leaves the queue unrestricted.
+const interests = new Map([
+  ['Naruto', ['Action', 'Adventure', 'Shonen']],
+  ['One Piece', ['Adventure', 'Comedy', 'Fantasy']],
+  ['Attack on Titan', ['Action', 'Dark Fantasy', 'Drama']],
+  ['Jujutsu Kaisen', ['Action', 'Supernatural', 'Shonen']],
+  ['Dragon Ball', ['Adventure', 'Action', 'Shonen']],
+  ['Demon Slayer', ['Action', 'Supernatural', 'Fantasy']],
+  ['Death Note', ['Mystery', 'Psychological', 'Thriller']],
+  ['Bleach', ['Action', 'Supernatural', 'Shonen']],
+  ['Hunter × Hunter', ['Adventure', 'Fantasy', 'Shonen']],
+  ['Solo Leveling', ['Action', 'Fantasy', 'Adventure']]
+]);
 const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 const encode = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
 async function sign(id, secret) {
@@ -30,6 +42,8 @@ export default {
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return json({ error: 'Origin rejected.' }, 403);
     if (url.pathname === '/api/session' && request.method === 'POST') {
+      const declaration = await request.json().catch(() => null);
+      if (declaration?.adult !== true) return json({ error: '18+ confirmation required.' }, 403);
       const id = await identity(request, env.SESSION_SECRET) || crypto.randomUUID();
       const signature = await sign(id, env.SESSION_SECRET);
       return json({ ok: true, topics, verified: await verifiedTopic(request, id, env.SESSION_SECRET) }, 200, { 'Set-Cookie': `dc_session=${id}.${signature}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${url.protocol === 'https:' ? '; Secure' : ''}` });
@@ -102,7 +116,7 @@ export class MatchService {
         this.send(ws, { type: 'error', message: 'Invalid guest profile.' }); return ws.close(1008, 'Invalid profile');
       }
       a.alias = data.alias;
-      a.genres = Array.isArray(data.genres) ? [...new Set(data.genres.filter(g => GENRES.has(g)))] : [];
+      a.genres = interests.get(a.topic) || [];
       a.version = data.version;
       a.echo = data.echo === true;
       return this.ctx.blockConcurrencyWhile(async () => {
@@ -184,7 +198,7 @@ export class MatchService {
         const recent = a.history?.includes(b.id) || b.history?.includes(a.id);
         const until = Math.max(a.last === b.id ? a.until : 0, b.last === a.id ? b.until : 0);
         if (until > Date.now()) { retry = Math.min(retry, until); continue; }
-        eligible.push({ right, recent: Number(!!recent), overlap: (a.topic === b.topic ? 3 : 0) + b.genres.filter(g => a.genres.includes(g)).length });
+        eligible.push({ right, recent: Number(!!recent), overlap: (a.topic === b.topic && interests.has(a.topic) ? 4 : 0) + b.genres.filter(g => a.genres.includes(g)).length });
       }
       eligible.sort((x,y) => x.recent - y.recent || Math.floor(x.right.a.since / 5000) - Math.floor(y.right.a.since / 5000) || y.overlap - x.overlap || x.right.a.since - y.right.a.since);
       if (!eligible.length) continue;

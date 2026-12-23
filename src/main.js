@@ -14,11 +14,10 @@ const icons = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const app = document.querySelector('#app');
-const genres = ['Action', 'Adventure', 'Comedy', 'Mystery', 'Sci-Fi', 'Horror', 'Sports', 'Romance', 'Ecchi', 'Isekai', 'Slice of Life', 'Shonen', 'Fantasy'];
+let adult = false, topics = [], choice = '';
 const names = ['Mochi', 'Yuzu', 'Kumo', 'Hoshi', 'Sora', 'Miso', 'Nori', 'Suki'];
 let alias = sessionStorage.getItem('daichan-alias') || names[Math.floor(Math.random() * names.length)] + Math.floor(100 + Math.random() * 900);
 sessionStorage.setItem('daichan-alias', alias);
-let selected = new Set(JSON.parse(sessionStorage.getItem('daichan-genres') || '[]'));
 let conversation, typingTimer, idleTimer, lastSignal = 0;
 let round, myTopic, presence = '';
 let screen = 'welcome', socket, partner = '', messages = [], demo = false, timer, attempt = 0;
@@ -33,6 +32,7 @@ function artwork(file) {
 const pointer = '<svg viewBox="0 0 20 22" aria-hidden="true"><path d="M3 4Q3 1 6 3L17 10Q20 13 16 14L11 14L7 19Q5 21 4.5 17Z" fill="currentColor" stroke="white" stroke-width="2"/></svg>';
 function welcome() {
   screen = 'welcome';
+  adult = false;
   new Image().src = '/art/guest.jpg';
   app.innerHTML = `<main class="onboard intro">
     <div class="sky">
@@ -54,10 +54,61 @@ function welcome() {
     </section>
   </main>`;
 }
+async function session(confirmed = adult) {
+  const response = await fetch('/api/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ adult: confirmed }), signal: AbortSignal.timeout(20000)
+  });
+  if (!response.ok) throw new Error('Session unavailable');
+  return response.json();
+}
+function ageSheet() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'age-sheet';
+  dialog.setAttribute('aria-labelledby', 'age-title');
+  dialog.innerHTML = `<img src="/art/daichan.svg" alt="">
+    <h2 id="age-title">Are you 18 or older?</h2>
+    <p>DaiChan pairs you with strangers for private chats. You must be 18 or older to join.</p>
+    <p role="status"></p>
+    <button class="cta" id="confirm-age">Yes, I’m 18 or older</button>
+    <button class="decline">Go back</button>`;
+  app.querySelector('.intro').append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector('.decline').onclick = () => dialog.close();
+  const confirm = dialog.querySelector('#confirm-age');
+  confirm.onclick = async () => {
+    confirm.disabled = true;
+    confirm.textContent = 'One moment…';
+    try {
+      const data = await session(true);
+      if (!dialog.open) return;
+      adult = true;
+      topics = data.topics;
+      myTopic = data.verified;
+      choice = myTopic || topics[0];
+      dialog.close();
+      setup();
+    } catch {
+      if (!dialog.open) return;
+      confirm.disabled = false;
+      confirm.textContent = 'Yes, I’m 18 or older';
+      dialog.querySelector('[role=status]').textContent = 'Couldn’t reach DaiChan. Please try again.';
+    }
+  };
+  dialog.showModal();
+}
+function updateChoice() {
+  const passed = choice === myTopic;
+  app.querySelector('.instruction').innerHTML = passed
+    ? `You passed <b>${escape(choice)}</b>.<br>Pick another anime to change your check.`
+    : `Get 2 of 3 <b>${escape(choice)}</b> questions right<br>to meet a Chan.`;
+  app.querySelector('[data-action=find]').textContent = passed ? 'Find my Chan' : 'Start Chan Check';
+}
 function setup() {
+  if (!adult || !topics.length) return welcome();
   screen = 'setup';
   app.innerHTML = `<main class="onboard profile">
-    <h1>What is your anime<br> vibe?</h1>
+    <h1>Chan Check</h1>
     <div class="personal">
       <div class="portrait">${artwork('guest.jpg')}</div>
       <label class="alias-card">Your DaiChan alias
@@ -65,15 +116,18 @@ function setup() {
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7 2H2v12h12V9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 11V8l6-6 3 3-6 6Zm7-10 1-1 3 3-1 1Z" fill="currentColor"/></svg>
       </label>
     </div>
-    <section class="vibes"><p>Select your vibes from the list below</p>
-      <div class="options">${genres.map(g => `<button class="chip ${selected.has(g) ? 'selected' : ''}" aria-pressed="${selected.has(g)}" data-genre="${g}">${g}</button>`).join('')}</div>
+    <section class="vibes">
+      <h2>Pick the anime you<br>know best</h2>
+      <div class="shows">${topics.map(name => `<button data-topic="${escape(name)}" aria-pressed="${name === choice}">${escape(name)}</button>`).join('')}</div>
     </section>
     <div class="profile-end">
+      <p class="instruction" aria-live="polite"></p>
       <p class="notice" role="status"></p>
-      <label class="confirm"><input type="checkbox" id="age">Confirm I am 18 or older</label>
-      <button class="cta" data-action="find">Connect With a Chan</button>
+      <button class="cta" data-action="find">Start Chan Check</button>
     </div>
   </main>`;
+  updateChoice();
+  window.scrollTo(0,0);
   const field = app.querySelector('#alias');
   field.onkeydown = e => { if (e.key === 'Enter') field.blur(); };
   app.querySelector('.profile').oninput = () => { app.querySelector('.notice').textContent = ''; };
@@ -179,19 +233,17 @@ async function find() {
   const fromProfile = screen === 'setup';
   if (fromProfile) {
     const button = app.querySelector('[data-action=find]');
-    button.disabled = true;
+    app.querySelectorAll('.profile button, .profile input').forEach(el => el.disabled = true);
     button.textContent = 'One moment…';
   } else waiting();
   const current = attempt;
   try {
-    const response = await fetch('/api/session', { method: 'POST', signal: AbortSignal.timeout(20000) });
-    if (!response.ok) throw new Error('Session unavailable');
-    const session = await response.json();
+    const data = await session();
     if (current !== attempt) return;
-    myTopic = session.verified;
-    if (!session.verified) {
-      screen = 'check';
-      chanCheck(app, session.topics, () => { setup(); app.querySelector('#age').checked = true; }, find);
+    myTopic = data.verified;
+    if (!myTopic || choice !== myTopic) {
+      setup();
+      app.querySelector('.notice').textContent = 'Complete your Chan Check to continue.';
       return;
     }
   } catch {
@@ -205,7 +257,7 @@ async function find() {
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(url);
   timer = setTimeout(() => fail(), 15000);
-  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', version: 2, echo: true, alias, genres: [...selected], adult: true }));
+  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', version: 2, echo: true, alias, adult }));
   socket.onmessage = event => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
     if (current !== attempt) return;
@@ -236,17 +288,17 @@ async function find() {
   socket.onclose = fail;
 }
 app.addEventListener('click', event => {
-  const g = event.target.closest('[data-genre]');
-  if (g) {
-    const value = g.dataset.genre;
-    selected.has(value) ? selected.delete(value) : selected.add(value);
-    sessionStorage.setItem('daichan-genres', JSON.stringify([...selected]));
-    g.classList.toggle('selected', selected.has(value)); g.setAttribute('aria-pressed', selected.has(value)); return;
+  const option = event.target.closest('[data-topic]');
+  if (option) {
+    choice = option.dataset.topic;
+    app.querySelectorAll('[data-topic]').forEach(b => b.setAttribute('aria-pressed', b === option));
+    updateChoice();
+    return;
   }
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (!action) return;
   if (action === 'welcome') { disconnect(); welcome(); }
-  if (action === 'setup') setup();
+  if (action === 'setup') ageSheet();
   if (action === 'cancel') { disconnect(); setup(); }
   if (action === 'find') {
     const name = app.querySelector('#alias').value.trim();
@@ -257,8 +309,11 @@ app.addEventListener('click', event => {
     }
     alias = name;
     sessionStorage.setItem('daichan-alias', alias);
-    if (!app.querySelector('#age').checked) { app.querySelector('.notice').textContent = 'Please confirm you are 18 or older.'; return; }
-    find();
+    if (choice === myTopic) find();
+    else {
+      screen = 'check';
+      chanCheck(app, choice, setup, find);
+    }
   }
   if (action === 'next') { if (demo) { messages = []; partner = names[Math.floor(Math.random() * names.length)] + ' Fan'; chat(); } else if (socket?.readyState === WebSocket.OPEN && round) {
     socket.send(JSON.stringify({ type: 'next', round }));
