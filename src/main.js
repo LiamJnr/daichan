@@ -3,6 +3,9 @@ import { chanCheck } from './check.js';
 import './onboarding.css';
 import { showSearch, showOnline, revealMatch } from './matchmaking.js';
 
+import { mountChat } from './chat.js';
+
+let badges = [], unmountChat;
 const icons = {
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   chat: '<path d="M20 11a8 8 0 0 1-8 8H8l-4 3v-6a8 8 0 1 1 16-5Z"/>',
@@ -26,8 +29,7 @@ const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '
 const brand = () => `<div class="brand"><img src="/art/daichan.svg" alt="" width="38" height="38"><span>DaiChan</span></div>`;
 function shell(content, active = '') {
   const html = `<main class="shell ${active}"><header>${brand()}<span class="header-tag"><i></i> ANIME SOCIAL</span></header>${content}</main>`;
-  if (active.includes('chat-shell') && app.querySelector('.found')) app.insertAdjacentHTML('beforeend', html);
-  else app.innerHTML = html;
+  app.innerHTML = html;
 }
 function artwork(file) {
   return `<img src="/art/${file}" alt="">`;
@@ -87,6 +89,7 @@ function ageSheet() {
       if (!dialog.open) return;
       adult = true;
       topics = data.topics;
+      badges = data.badges || [data.verified].filter(Boolean);
       myTopic = data.verified;
       choice = myTopic || topics[0];
       dialog.close();
@@ -101,7 +104,7 @@ function ageSheet() {
   dialog.showModal();
 }
 function updateChoice() {
-  const passed = choice === myTopic;
+  const passed = badges.includes(choice);
   app.querySelector('.instruction').innerHTML = passed
     ? `You passed <b>${escape(choice)}</b>.<br>Pick another anime to change your check.`
     : `Get 2 of 3 <b>${escape(choice)}</b> questions right<br>to meet a Chan.`;
@@ -121,7 +124,7 @@ function setup() {
     </div>
     <section class="vibes">
       <h2>Pick the anime you<br>know best</h2>
-      <div class="shows">${topics.map(name => `<button data-topic="${escape(name)}" aria-pressed="${name === choice}">${escape(name)}</button>`).join('')}</div>
+      <div class="shows">${topics.map(name => `<button data-topic="${escape(name)}" aria-pressed="${name === choice}">${escape(name)}${badges.includes(name) ? ' ✓' : ''}</button>`).join('')}</div>
     </section>
     <div class="profile-end">
       <p class="instruction" aria-live="polite"></p>
@@ -140,13 +143,14 @@ function waiting(queued = false) {
   showSearch(app, escape(alias), queued);
 }
 function resetChat() {
+  unmountChat?.(); unmountChat = null;
   clearTimeout(typingTimer);
   clearTimeout(idleTimer);
   lastSignal = 0;
   conversation = null;
   messages = [];
 }
-function chat(id, topic) {
+function chat(id, topic, earned = []) {
   resetChat();
   if (/^[a-f0-9]{64}$/.test(id)) {
     conversation = 'daichan-chat-' + id;
@@ -156,24 +160,37 @@ function chat(id, topic) {
     } catch { /* Storage may be unavailable in private browsing. */ }
   }
   screen = 'chat';
-  shell(`<section class="chat-panel"><div class="chat-head"><div class="avatar">✦</div><div><small>${demo ? 'Local preview' : '✓ ' + escape(topic || 'Chan Check')}</small><strong>${escape(partner)}</strong></div>
-  <button class="icon-button" data-action="report" aria-label="Report or block">${icon('flag')}</button></div>
-  <small class="presence">${presence}</small><div class="messages" role="log" aria-live="polite"></div>
-  <form class="composer"><input name="message" aria-label="Message" placeholder="Say hello…" maxlength="1000" autocomplete="off" required><button class="icon-button" aria-label="Send">${icon('send')}</button></form>
-  <div style="display:flex;gap:10px"><button class="secondary next" data-action="next">${icon('next')} Next fan</button><button class="text-button" data-action="cancel">Leave</button></div></section>`, 'inner chat-shell');
+  unmountChat = mountChat(app, escape(partner), topic, earned, messages.length > 0, demo);
   const box = app.querySelector('.messages');
   for (const m of messages) renderMessage(box, m);
-  box.insertAdjacentHTML('beforeend', messages.length
-    ? '<p class="reunion">✦ You’ve met before! Welcome back.</p>'
-    : topic && topic === myTopic && topic !== 'General Anime'
-      ? `<p class="empty">You both passed the ${escape(topic)} check. Who’s your favorite character?</p>`
-      : '<p class="empty">You’re connected. Say hello!</p>');
+  if (messages.length) box.insertAdjacentHTML('beforeend', '<p class="reunion">You’ve met before! Welcome back.</p>');
   box.scrollTop = box.scrollHeight;
 }
-function renderMessage(box, m) {
+function renderMessage(box, m, animate = false) {
   const bubble = document.createElement('div');
   bubble.className = m.mine ? 'bubble mine' : 'bubble';
+  if (animate) bubble.classList.add('arrived');
   bubble.textContent = m.text;
+  if (m.at) {
+    const stamp = new Date(m.at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+    bubble.tabIndex = 0;
+    bubble.setAttribute('role','button');
+    bubble.setAttribute('aria-expanded','false');
+    bubble.onclick = () => {
+      const time = bubble.querySelector('time');
+      if (time) time.remove();
+      else {
+        const label = document.createElement('time');
+        label.textContent = stamp;
+        bubble.append(label);
+        bubble.scrollIntoView({block:'nearest'});
+      }
+      bubble.setAttribute('aria-expanded', String(!time));
+    };
+    bubble.onkeydown = e => {
+      if (['Enter',' '].includes(e.key)) { e.preventDefault(); bubble.click(); }
+    };
+  }
   box.insertBefore(bubble, box.querySelector('.typing'));
 }
 function receive(text, mine) {
@@ -181,7 +198,8 @@ function receive(text, mine) {
   const follow = mine || box.scrollHeight - box.clientHeight - box.scrollTop < 60;
   if (!mine) showTyping(false);
   box.querySelector('.empty')?.remove();
-  messages.push({ text, mine });
+  const message = { text, mine, at: Date.now() };
+  messages.push(message);
   if (messages.length > 100) {
     messages.shift();
     box.querySelector('.bubble:not(.typing)')?.remove();
@@ -191,7 +209,7 @@ function receive(text, mine) {
     try { sessionStorage.setItem(conversation, JSON.stringify(messages)); }
     catch { try { sessionStorage.removeItem(conversation); } catch {} }
   }
-  renderMessage(box, { text, mine });
+  renderMessage(box, message, true);
   if (follow) box.scrollTop = box.scrollHeight;
 }
 function showTyping(active) {
@@ -216,10 +234,10 @@ function signalTyping(active) {
   socket.send(JSON.stringify({ type: 'typing', active, round }));
 }
 app.addEventListener('input', e => {
-  if (e.target.matches('.composer input')) signalTyping(!!e.target.value.trim());
+  if (e.target.matches('.composer textarea')) signalTyping(!!e.target.value.trim());
 });
 app.addEventListener('focusout', e => {
-  if (e.target.matches('.composer input')) signalTyping(false);
+  if (e.target.matches('.composer textarea')) signalTyping(false);
 });
 function disconnect() {
   resetChat();
@@ -241,8 +259,9 @@ async function find() {
   try {
     const data = await session();
     if (current !== attempt) return;
-    myTopic = data.verified;
-    if (!myTopic || choice !== myTopic) {
+    badges = data.badges || [data.verified].filter(Boolean);
+    myTopic = choice;
+    if (!badges.includes(choice)) {
       setup();
       app.querySelector('.notice').textContent = 'Complete your Chan Check to continue.';
       return;
@@ -255,6 +274,7 @@ async function find() {
   }
   if (fromProfile) waiting();
   const url = new URL('/api/socket', location.href);
+  url.searchParams.set('topic', myTopic);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(url);
   timer = setTimeout(() => fail(), 15000);
@@ -263,10 +283,13 @@ async function find() {
     let data; try { data = JSON.parse(event.data); } catch { return; }
     if (current !== attempt) return;
     if (data.type === 'presence') {
-      presence = data.online + ' online · ' + data.searching + ' searching';
+      presence = String(data.online);
       showOnline(app, data.online);
       const label = app.querySelector('.presence');
-      if (label) label.textContent = presence;
+      if (label) {
+        label.textContent = presence;
+        label.setAttribute('aria-label', presence + ' Chans online');
+      }
     }
     if (data.type === 'queued') {
       clearTimeout(timer);
@@ -277,13 +300,15 @@ async function find() {
       round = data.round;
       partner = data.alias;
       const reveal = revealMatch(app, partner);
-      chat(data.conversation, data.topic);
+      chat(data.conversation, data.topic, data.badges);
       if (reveal) setTimeout(() => reveal.remove(), 1150);
     }
     if (data.type === 'message' && data.round === round && screen === 'chat') receive(data.text, data.mine === true);
     if (data.type === 'typing' && data.round === round && screen === 'chat') showTyping(data.active);
     if (data.type === 'warning' && screen === 'chat') {
-      app.querySelector('.presence').textContent = data.message;
+      const warning = app.querySelector('.chat-warning');
+      warning.textContent = data.message;
+      setTimeout(() => warning.textContent = '', 4000);
     }
     if (data.type === 'ended') find();
     if (data.type === 'error') { disconnect(); setup(); app.querySelector('.notice').textContent = data.message || 'Unable to connect.'; }
@@ -305,6 +330,18 @@ app.addEventListener('click', event => {
     return;
   }
   const action = event.target.closest('[data-action]')?.dataset.action;
+  const control = event.target.closest('[data-control]')?.dataset.control;
+  if (screen === 'chat' && ['report','block'].includes(control)) {
+    if (conversation) { try { sessionStorage.removeItem(conversation); } catch {} }
+    if (!demo && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: control, round }));
+      socket.onclose = null;
+      const old = socket; socket = null; setTimeout(() => old.close(), 500);
+    }
+    disconnect(); setup();
+    app.querySelector('.notice').textContent = control === 'report' ? 'Conversation ended. Report submitted if connected.' : 'Conversation ended.';
+    return;
+  }
   if (!action) return;
   if (action === 'welcome') { disconnect(); welcome(); }
   if (action === 'setup') ageSheet();
@@ -318,7 +355,7 @@ app.addEventListener('click', event => {
     }
     alias = name;
     sessionStorage.setItem('daichan-alias', alias);
-    if (choice === myTopic) find();
+    if (badges.includes(choice)) find();
     else {
       screen = 'check';
       chanCheck(app, choice, setup, find);
@@ -333,27 +370,6 @@ app.addEventListener('click', event => {
   if (action === 'rules') {
     shell(`<section class="panel"><button class="back" data-action="welcome">${icon('back')} Back</button><div class="kicker">COMMUNITY</div><h1>Chat kindly<span>.</span></h1><p>DaiChan is for adults 18 and older. Respect boundaries, avoid harassment and hate, and keep personal information private. Use Block or Report if a conversation feels unsafe.</p></section>`, 'inner');
   }
-  if (action === 'report') {
-    const dialog = document.createElement('dialog');
-    dialog.innerHTML = '<h2>Chat controls</h2><p>Block this fan or report a safety concern.</p><button class="secondary" data-control="block">Block and leave</button><button class="secondary" data-control="report">Report and leave</button><button class="text-button" data-control="close">Cancel</button>';
-    app.append(dialog); dialog.showModal();
-    dialog.addEventListener('click', e => {
-      const control = e.target.dataset.control;
-      if (!control) return;
-      if (control !== 'close') {
-        if (conversation) { try { sessionStorage.removeItem(conversation); } catch {} }
-        if (!demo && socket?.readyState === WebSocket.OPEN) {
-          socket.send(JSON.stringify({ type: control, round }));
-          socket.onclose = null;
-          // Let the server process the report before closing.
-          const old = socket; socket = null; setTimeout(() => old.close(), 500);
-        }
-        disconnect(); setup(); app.querySelector('.notice').textContent = control === 'report' ? 'Conversation ended. Report submitted if connected.' : 'Conversation ended.';
-      }
-      dialog.close(); dialog.remove();
-    });
-    dialog.addEventListener('close', () => dialog.remove());
-  }
 });
 app.addEventListener('submit', event => {
   if (!event.target.matches('.composer')) return;
@@ -364,6 +380,8 @@ app.addEventListener('submit', event => {
   if (!demo) socket.send(JSON.stringify({ type: 'message', text, round }));
   clearTimeout(idleTimer); lastSignal = 0;
   input.value = '';
+  input.oninput();
+  input.focus({preventScroll:true});
   if (demo) receive(text, true);
   if (demo) setTimeout(() => { if (screen === 'chat' && demo) { receive('This is a local preview. Connect the API to meet a real fan!', false); } }, 500);
 });

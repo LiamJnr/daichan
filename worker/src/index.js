@@ -30,10 +30,23 @@ async function validSignature(value, signature, secret) {
   const bytes = Uint8Array.from(signature.match(/../g), x => parseInt(x, 16));
   return crypto.subtle.verify('HMAC', key, bytes, new TextEncoder().encode(value));
 }
-async function verifiedTopic(request, id, secret) {
-  const pass = request.headers.get('Cookie')?.match(/(?:^|;\s*)dc_check=(\d+)\.([a-f0-9]{64})(?:;|$)/);
-  const topic = pass && topics[Number(pass[1])];
-  return topic && await validSignature('check:' + id + ':' + topic, pass[2], secret) ? topic : null;
+// Sign the ordered collection against the anonymous browser identity.
+// Bind names, not just indices, so a reordered quiz bank cannot grant a new badge.
+async function collection(request, id, secret) {
+  const pass = request.headers.get('Cookie')?.match(/(?:^|;\s*)dc_check=([0-9,]{1,48})\.([a-f0-9]{64})(?:;|$)/);
+  if (!pass) return [];
+  const badges = pass[1].split(',').map(i => topics[Number(i)]);
+  if (badges.includes(undefined) || new Set(badges).size !== badges.length) return [];
+  // Single badges use the original Chan Check signature.
+  return await validSignature('check:' + id + ':' + badges.join('|'), pass[2], secret) ? badges : [];
+}
+function persistent(url) {
+  return '; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000' + (url.protocol === 'https:' ? '; Secure' : '');
+}
+async function badgeCookie(url, badges, id, secret) {
+  const signature = await sign('check:' + id + ':' + badges.join('|'), secret);
+  const token = badges.map(name => topics.indexOf(name)).join(',') + '.' + signature;
+  return 'dc_check=' + token + persistent(url);
 }
 export default {
   async fetch(request, env) {
@@ -46,7 +59,13 @@ export default {
       if (declaration?.adult !== true) return json({ error: '18+ confirmation required.' }, 403);
       const id = await identity(request, env.SESSION_SECRET) || crypto.randomUUID();
       const signature = await sign(id, env.SESSION_SECRET);
-      return json({ ok: true, topics, verified: await verifiedTopic(request, id, env.SESSION_SECRET) }, 200, { 'Set-Cookie': `dc_session=${id}.${signature}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${url.protocol === 'https:' ? '; Secure' : ''}` });
+      const badges = await collection(request, id, env.SESSION_SECRET);
+      const response = json({ ok: true, topics, badges, verified: badges[0] || null }, 200, {
+        'Set-Cookie': 'dc_session=' + id + '.' + signature + persistent(url)
+      });
+      // Renew the collection alongside the identity, including legacy session-only passes.
+      if (badges.length) response.headers.append('Set-Cookie', await badgeCookie(url, badges, id, env.SESSION_SECRET));
+      return response;
     }
     if (url.pathname === '/api/check' && request.method === 'POST') {
       const id = await identity(request, env.SESSION_SECRET);
@@ -58,18 +77,22 @@ export default {
       const result = await quiz.fetch('https://internal/quiz', { method: 'POST', body: JSON.stringify(body) });
       const data = await result.json();
       if (!data.topic) return json(data, data.status || 200);
-      const signature = await sign('check:' + id + ':' + data.topic, env.SESSION_SECRET);
-      const token = topics.indexOf(data.topic) + '.' + signature;
-      return json(data, 200, { 'Set-Cookie': 'dc_check=' + token + '; Path=/; HttpOnly; SameSite=Strict' + (url.protocol === 'https:' ? '; Secure' : '') });
+      const previous = await collection(request, id, env.SESSION_SECRET);
+      const badges = [data.topic, ...previous.filter(topic => topic !== data.topic)];
+      return json({ ...data, badges, unlocked: !previous.includes(data.topic) }, 200, {
+        'Set-Cookie': await badgeCookie(url, badges, id, env.SESSION_SECRET)
+      });
     }
     if (url.pathname === '/api/socket' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const id = await identity(request, env.SESSION_SECRET);
       if (!id || !origin) return json({ error: 'Session required.' }, 401);
-      const topic = await verifiedTopic(request, id, env.SESSION_SECRET);
-      if (!topic) return json({ error: 'Pass the Chan Check first.' }, 403);
+      const badges = await collection(request, id, env.SESSION_SECRET);
+      const topic = url.searchParams.get('topic') ?? badges[0];
+      if (!badges.includes(topic)) return json({ error: 'Pass the Chan Check first.' }, 403);
       const headers = new Headers(request.headers);
       headers.set('X-DaiChan-Topic', String(topics.indexOf(topic)));
       headers.set('X-DaiChan-Session', id);
+      headers.set('X-DaiChan-Badges', JSON.stringify(badges.map(name => topics.indexOf(name))));
       return env.MATCH.get(env.MATCH.idFromName('beta')).fetch(new Request(request, { headers }));
     }
     if (url.pathname === '/api/reports' && request.method === 'GET') {
@@ -97,7 +120,8 @@ export class MatchService {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, topic: topics[Number(request.headers.get('X-DaiChan-Topic'))], connection: crypto.randomUUID(), state: 'new', recent: [], sent: 0, window: Date.now() });
+    const badges = JSON.parse(request.headers.get('X-DaiChan-Badges')).map(i => topics[i]);
+    server.serializeAttachment({ id, badges, topic: topics[Number(request.headers.get('X-DaiChan-Topic'))], connection: crypto.randomUUID(), state: 'new', recent: [], sent: 0, window: Date.now() });
     return new Response(null, { status: 101, webSocket: client });
   }
   send(ws, data) { try { ws.send(JSON.stringify(data)); } catch {} }
@@ -211,7 +235,7 @@ export class MatchService {
         u.history = [v.id, ...(u.history || []).filter(id => id !== v.id)].slice(0, 5);
         Object.assign(u, { state: 'matched', peer: v.connection, round });
         self.ws.serializeAttachment(u);
-        this.send(self.ws, { type: 'matched', alias: v.alias, topic: v.topic, round, conversation });
+        this.send(self.ws, { type: 'matched', alias: v.alias, topic: v.topic, badges: v.badges || [v.topic], round, conversation });
       }
     }
     if (Number.isFinite(retry)) await this.ctx.storage.setAlarm(retry);

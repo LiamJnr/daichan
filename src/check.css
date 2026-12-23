@@ -13,7 +13,7 @@
 .check .cta:disabled { background: #dcd9e6; color: #565262; }
 .steps { display: flex; gap: 6px; margin: 16px 0 clamp(20px,5svh,48px); }
 .steps i { background: var(--neutral); height: 7px; border-radius: 6px; flex: 1; }
-.quiz-icon img { border: 5px solid var(--lime); width: 90px; height: 90px; }
+.quiz-icon img { border: 5px solid var(--lime); width: 90px; height: 90px; border-radius: 50%; object-fit: cover; }
 .topic { color: var(--purple); margin: 14px 0; font-size: 15px; font-weight: 600; }
 .answers button { display: flex; align-items: center; gap: 14px; background: white; border-radius: 16px; text-align: left; padding: 11px 14px; font-size: 17px; }
 .answers span { background: var(--paper); border-radius: 50%; width: 34px; line-height: 34px; flex: none; text-align: center; font-size: 14px; }

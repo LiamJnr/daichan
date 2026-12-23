@@ -1,8 +1,9 @@
 import './check.css';
+import { badgeName, badgeImage } from './badges.js';
 
 export function chanCheck(app, topic, back, connect) {
   let challenge, answers, index, countdown;
-  const art = { Naruto: null, 'One Piece': 'luffy', 'Jujutsu Kaisen': 'gojo', 'Dragon Ball': 'goku' };
+
   function frame(content, action, label, disabled = false) {
     app.innerHTML = `<main class="onboard check">
       <div class="check-nav"><button data-step="back" aria-label="Back">←</button>Chan Check</div>
@@ -18,22 +19,34 @@ export function chanCheck(app, topic, back, connect) {
   function question() {
     const card = challenge.cards[index];
     frame(`<div class="steps" aria-hidden="true">${challenge.cards.map((_,i)=>`<i class="${i<=index?'filled':''}"></i>`).join('')}</div>
-      <div class="quiz-icon"><img src="/art/${art[topic] || 'daichan'}.${art[topic] ? 'jpg' : 'svg'}" alt=""></div>
+      <div class="quiz-icon">${badgeImage(topic)}</div>
       <p class="topic">${topic} · ${index+1} of 3</p>
       <h1>${card.prompt}</h1>
       <div class="answers">${card.options.map((option,i)=>`<button data-answer="${i}" aria-pressed="${answers[index]===i}"><span>${'ABCD'[i]}</span>${option}</button>`).join('')}</div>`,
       'next', index===2 ? 'Check my answers' : 'Next question', answers[index] == null);
   }
-  function result(score, retry) {
+  function result(score, retry, unlocked) {
     const passed = score >= 2;
-    frame(`<div class="outcome"><div class="quiz-icon"><img src="/art/daichan.svg" alt=""></div>
+    frame(`<div class="outcome"><div class="quiz-icon ${unlocked ? 'unlocked' : ''}">${badgeImage(topic)}</div>
       <p class="topic">${topic} · ${score} of 3 correct</p>
-      <h1>${passed ? 'You’re one of us!' : 'Almost there!'}</h1>
+      <h1>${unlocked ? badgeName(topic) + ' unlocked!' : passed ? 'You’re one of us!' : 'Almost there!'}</h1>
       <p class="check-info">${passed ? 'Chan Check passed. Let’s find your Chan.' : 'You need 2 correct answers. Try again or pick another anime.'}</p></div>`,
       passed ? 'connect' : 'retry', passed ? 'Find my Chan' : 'Try again');
     if (passed) {
       app.querySelector('[data-step=back]').remove();
-      countdown = setTimeout(connect, 1800);
+      if (unlocked && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const medal = app.querySelector('.unlocked');
+        medal.animate([{transform:'scale(.4)'},{transform:'scale(1.12)',offset:.7},{transform:'none'}], 450);
+        for (let i=0; i<18; i++) {
+          const bit = document.createElement('i');
+          bit.style.cssText = 'position:absolute;left:50%;top:50%;width:7px;height:12px;background:' + (i%2?'var(--lime)':'var(--purple)');
+          medal.append(bit);
+          bit.animate([{transform:'rotate('+i*20+'deg) translateY(-42px)'},
+            {transform:'rotate('+i*20+'deg) translateY(-138px)', opacity:0}],
+            {duration:780, delay:210, fill:'both', easing:'ease-out'}).onfinish = () => bit.remove();
+        }
+      }
+      countdown = setTimeout(connect, 1500);
     } else cooldown(retry);
   }
   function cooldown(seconds) {
@@ -67,7 +80,7 @@ export function chanCheck(app, topic, back, connect) {
       } else if (res.status===401) back();
       else if (!res.ok) throw Error();
       else if (data.cards) { challenge=data; answers=[]; index=0; question(); }
-      else result(data.score,data.retry);
+      else result(data.score,data.retry,data.unlocked);
     } catch {
       root.querySelectorAll('button').forEach(b=>b.disabled=false);
       status.textContent='Couldn’t reach DaiChan. Please try again.';
