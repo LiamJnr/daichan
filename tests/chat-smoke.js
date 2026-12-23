@@ -33,6 +33,9 @@ async function pair(x,y) {
   assert.equal(right.alias, x.alias);
   assert.ok(left.round);
   assert.equal(left.round, right.round);
+  assert.match(left.conversation, /^[a-f0-9]{64}$/);
+  assert.equal(left.conversation, right.conversation);
+  x.conversation = y.conversation = left.conversation;
   x.round = y.round = left.round;
 }
 function send(x, type, text) {
@@ -47,10 +50,13 @@ try {
   const counts = await waitFor(c.events, 'presence');
   assert.equal(counts.online, 3);
   assert.equal(counts.searching, 1);
-  const first = a.round;
+  const first = a.round, key = a.conversation;
+  a.ws.send(JSON.stringify({ type: 'typing', round: first, active: true, text: 'draft' }));
+  assert.deepEqual(await waitFor(b.events, 'typing'), { type: 'typing', round: first, active: true });
   send(a, 'next');
   send(a, 'message', 'stale');
   await pair(a,c);
+  assert.notEqual(a.conversation, key);
   send(a, 'message', 'fresh');
   assert.equal((await waitFor(c.events, 'message')).text, 'fresh');
   send(a, 'next');
@@ -58,6 +64,7 @@ try {
   send(c, 'next');
   await pair(a,b);
   assert.notEqual(first, a.round);
+  assert.equal(a.conversation, key);
   await waitFor(c.events, 'queued');
   c.ws.close();
   a.events.length = 0;

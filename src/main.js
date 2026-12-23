@@ -17,6 +17,7 @@ const names = ['Mochi', 'Yuzu', 'Kumo', 'Hoshi', 'Sora', 'Miso', 'Nori', 'Suki']
 const alias = sessionStorage.getItem('daichan-alias') || names[Math.floor(Math.random() * names.length)] + Math.floor(100 + Math.random() * 900);
 sessionStorage.setItem('daichan-alias', alias);
 let selected = new Set(JSON.parse(sessionStorage.getItem('daichan-genres') || '[]'));
+let conversation, typingTimer, idleTimer, lastSignal = 0;
 let round, presence = '';
 let screen = 'welcome', socket, partner = '', messages = [], demo = false, timer, attempt = 0;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -51,22 +52,88 @@ function waiting(queued = false) {
   <p>${queued ? 'You’re in the queue. You may meet a previous fan again when it’s quiet.' : 'Waiting for the server to confirm your spot.'}</p>
   <strong class="presence" role="status">${presence}</strong><button class="secondary" data-action="cancel">Cancel</button><p class="notice" role="status"></p></section>`, 'inner');
 }
-function chat() {
+function resetChat() {
+  clearTimeout(typingTimer);
+  clearTimeout(idleTimer);
+  lastSignal = 0;
+  conversation = null;
+  messages = [];
+}
+function chat(id) {
+  resetChat();
+  if (/^[a-f0-9]{64}$/.test(id)) {
+    conversation = 'daichan-chat-' + id;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(conversation));
+      if (Array.isArray(saved)) messages = saved.filter(m => typeof m?.text === 'string' && typeof m.mine === 'boolean').slice(-100);
+    } catch { /* Storage may be unavailable in private browsing. */ }
+  }
   screen = 'chat';
   shell(`<section class="chat-panel"><div class="chat-head"><div class="avatar">✦</div><div><small>${demo ? 'Local preview' : 'Connected'}</small><strong>${escape(partner)}</strong></div>
   <button class="icon-button" data-action="report" aria-label="Report or block">${icon('flag')}</button></div>
   <small class="presence">${presence}</small><div class="messages" role="log" aria-live="polite"></div>
   <form class="composer"><input name="message" aria-label="Message" placeholder="Say hello…" maxlength="1000" autocomplete="off" required><button class="icon-button" aria-label="Send">${icon('send')}</button></form>
   <div style="display:flex;gap:10px"><button class="secondary next" data-action="next">${icon('next')} Next fan</button><button class="text-button" data-action="cancel">Leave</button></div></section>`, 'inner chat-shell');
-  drawMessages();
-}
-function drawMessages() {
   const box = app.querySelector('.messages');
-  if (!box) return;
-  box.innerHTML = messages.length ? messages.map(m => `<div class="bubble ${m.mine ? 'mine' : ''}">${escape(m.text)}</div>`).join('') : '<p class="empty">You’re connected. Say hello!</p>';
+  for (const m of messages) renderMessage(box, m);
+  box.insertAdjacentHTML('beforeend', messages.length
+    ? '<p class="reunion">✦ You’ve met before! Welcome back.</p>'
+    : '<p class="empty">You’re connected. Say hello!</p>');
   box.scrollTop = box.scrollHeight;
 }
+function renderMessage(box, m) {
+  const bubble = document.createElement('div');
+  bubble.className = m.mine ? 'bubble mine' : 'bubble';
+  bubble.textContent = m.text;
+  box.insertBefore(bubble, box.querySelector('.typing'));
+}
+function receive(text, mine) {
+  const box = app.querySelector('.messages');
+  const follow = mine || box.scrollHeight - box.clientHeight - box.scrollTop < 60;
+  if (!mine) showTyping(false);
+  box.querySelector('.empty')?.remove();
+  messages.push({ text, mine });
+  if (messages.length > 100) {
+    messages.shift();
+    box.querySelector('.bubble:not(.typing)')?.remove();
+    if (box.firstElementChild?.matches('.reunion')) box.firstElementChild.remove();
+  }
+  if (conversation) {
+    try { sessionStorage.setItem(conversation, JSON.stringify(messages)); }
+    catch { try { sessionStorage.removeItem(conversation); } catch {} }
+  }
+  renderMessage(box, { text, mine });
+  if (follow) box.scrollTop = box.scrollHeight;
+}
+function showTyping(active) {
+  clearTimeout(typingTimer);
+  const box = app.querySelector('.messages');
+  if (!box) return;
+  const bubble = box.querySelector('.typing');
+  if (!active) { bubble?.remove(); return; }
+  if (!bubble) {
+    const follow = box.scrollHeight - box.clientHeight - box.scrollTop < 60;
+    box.insertAdjacentHTML('beforeend', '<div class="bubble typing" role="status" aria-label="Fan is typing"><i></i><i></i><i></i></div>');
+    if (follow) box.scrollTop = box.scrollHeight;
+  }
+  typingTimer = setTimeout(() => showTyping(false), 4000);
+}
+function signalTyping(active) {
+  if (!round || socket?.readyState !== WebSocket.OPEN) return;
+  clearTimeout(idleTimer);
+  if (active) idleTimer = setTimeout(() => signalTyping(false), 2000);
+  if (active ? Date.now() - lastSignal < 1200 : !lastSignal) return;
+  lastSignal = active ? Date.now() : 0;
+  socket.send(JSON.stringify({ type: 'typing', active, round }));
+}
+app.addEventListener('input', e => {
+  if (e.target.matches('.composer input')) signalTyping(!!e.target.value.trim());
+});
+app.addEventListener('focusout', e => {
+  if (e.target.matches('.composer input')) signalTyping(false);
+});
 function disconnect() {
+  resetChat();
   attempt++;
   round = null; presence = ''; messages = [];
   clearTimeout(timer);
@@ -90,7 +157,7 @@ async function find() {
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(url);
   timer = setTimeout(() => fail(), 15000);
-  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', version: 2, alias, genres: [...selected], adult: true }));
+  socket.onopen = () => socket.send(JSON.stringify({ type: 'join', version: 2, echo: true, alias, genres: [...selected], adult: true }));
   socket.onmessage = event => {
     let data; try { data = JSON.parse(event.data); } catch { return; }
     if (current !== attempt) return;
@@ -101,12 +168,13 @@ async function find() {
     }
     if (data.type === 'queued') {
       clearTimeout(timer);
-      round = null; messages = []; partner = ''; presence = ''; waiting(true);
+      resetChat(); round = null; partner = ''; presence = ''; waiting(true);
     }
-    if (data.type === 'matched') { clearTimeout(timer); round = data.round; partner = data.alias; messages = []; chat(); }
-    if (data.type === 'message' && data.round === round && screen === 'chat') { messages.push({ text: data.text, mine: false }); drawMessages(); }
+    if (data.type === 'matched') { clearTimeout(timer); round = data.round; partner = data.alias; chat(data.conversation); }
+    if (data.type === 'message' && data.round === round && screen === 'chat') receive(data.text, data.mine === true);
+    if (data.type === 'typing' && data.round === round && screen === 'chat') showTyping(data.active);
     if (data.type === 'warning' && screen === 'chat') {
-      messages.push({ text: data.message, mine: false }); drawMessages();
+      app.querySelector('.presence').textContent = data.message;
     }
     if (data.type === 'ended') find();
     if (data.type === 'error') { disconnect(); setup(); app.querySelector('.notice').textContent = data.message || 'Unable to connect.'; }
@@ -138,7 +206,7 @@ app.addEventListener('click', event => {
   }
   if (action === 'next') { if (demo) { messages = []; partner = names[Math.floor(Math.random() * names.length)] + ' Fan'; chat(); } else if (socket?.readyState === WebSocket.OPEN && round) {
     socket.send(JSON.stringify({ type: 'next', round }));
-    messages = []; round = null; presence = ''; waiting();
+    resetChat(); round = null; presence = ''; waiting();
     timer = setTimeout(find, 15000);
   } else find(); }
   if (action === 'demo') { demo = true; partner = 'Yuzu Fan'; messages = []; chat(); }
@@ -153,6 +221,7 @@ app.addEventListener('click', event => {
       const control = e.target.dataset.control;
       if (!control) return;
       if (control !== 'close') {
+        if (conversation) { try { sessionStorage.removeItem(conversation); } catch {} }
         if (!demo && socket?.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: control, round }));
           socket.onclose = null;
@@ -173,7 +242,9 @@ app.addEventListener('submit', event => {
   if (!text) return;
   if (!demo && socket?.readyState !== WebSocket.OPEN) return;
   if (!demo) socket.send(JSON.stringify({ type: 'message', text, round }));
-  messages.push({ text, mine: true }); input.value = ''; drawMessages();
-  if (demo) setTimeout(() => { if (screen === 'chat' && demo) { messages.push({ text: 'This is a local preview. Connect the API to meet a real fan!', mine: false }); drawMessages(); } }, 500);
+  clearTimeout(idleTimer); lastSignal = 0;
+  input.value = '';
+  if (demo) receive(text, true);
+  if (demo) setTimeout(() => { if (screen === 'chat' && demo) { receive('This is a local preview. Connect the API to meet a real fan!', false); } }, 500);
 });
 welcome();

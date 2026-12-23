@@ -40,7 +40,7 @@ export default {
 
 // One coordinator is sufficient for a small beta. Shard by queue as traffic grows.
 export class MatchService {
-  constructor(ctx) { this.ctx = ctx; }
+  constructor(ctx, env) { this.ctx = ctx; this.secret = env.SESSION_SECRET; }
   async fetch(request) {
     if (new URL(request.url).pathname === '/reports') {
       const entries = await this.ctx.storage.list({ prefix: 'report:', limit: 100 });
@@ -72,6 +72,7 @@ export class MatchService {
       a.alias = data.alias;
       a.genres = Array.isArray(data.genres) ? data.genres.filter(g => GENRES.has(g)).slice(0, 10) : [];
       a.version = data.version;
+      a.echo = data.echo === true;
       return this.ctx.blockConcurrencyWhile(async () => {
         this.queue(ws, a);
         await this.match();
@@ -79,6 +80,18 @@ export class MatchService {
     }
     if (a.state !== 'matched' || (a.version === 2 && data.round !== a.round)) return;
     if (data.type === 'next') return this.end(ws, true);
+    if (data.type === 'typing') {
+      if (data.round !== a.round || typeof data.active !== 'boolean') return;
+      const now = Date.now();
+      if (data.active && now - (a.lastTyping || 0) < 700) return;
+      if (!data.active && !a.typing) return;
+      if (data.active) a.lastTyping = now;
+      a.typing = data.active;
+      ws.serializeAttachment(a);
+      const peer = this.peer(ws);
+      if (peer) this.send(peer, { type: 'typing', active: data.active, round: a.round });
+      return;
+    }
     if (data.type === 'message') {
       const now = Date.now();
       if (now - a.window > 10000) { a.window = now; a.sent = 0; }
@@ -86,10 +99,14 @@ export class MatchService {
       if (typeof data.text !== 'string') return;
       const text = data.text.trim().slice(0, 1000);
       if (!text) return;
+      a.typing = false;
       a.recent.push(text.slice(0, 150)); a.recent = a.recent.slice(-3);
       ws.serializeAttachment(a);
       const peer = this.peer(ws);
-      if (peer) this.send(peer, { type: 'message', text, round: a.round });
+      if (peer) {
+        this.send(peer, { type: 'message', text, round: a.round });
+        if (a.echo) this.send(ws, { type: 'message', text, round: a.round, mine: true });
+      }
       return;
     }
     if (data.type === 'block' || data.type === 'report') {
@@ -109,7 +126,7 @@ export class MatchService {
     }
   }
   queue(ws, a, since = Date.now()) {
-    Object.assign(a, { state: 'waiting', since, peer: null, round: null, recent: [] });
+    Object.assign(a, { state: 'waiting', since, peer: null, round: null, recent: [], typing: false, lastTyping: 0 });
     ws.serializeAttachment(a);
     this.send(ws, { type: 'queued' });
   }
@@ -141,12 +158,14 @@ export class MatchService {
       if (!eligible.length) continue;
       const { right } = eligible[0];
       const round = crypto.randomUUID();
+      // Stable across rounds without exposing either guest's session ID.
+      const conversation = await sign('chat:' + [a.id, right.a.id].sort().join(':'), this.secret);
       for (const [self, other] of [[left,right], [right,left]]) {
         const u = self.a, v = other.a;
         u.history = [v.id, ...(u.history || []).filter(id => id !== v.id)].slice(0, 5);
         Object.assign(u, { state: 'matched', peer: v.connection, round });
         self.ws.serializeAttachment(u);
-        this.send(self.ws, { type: 'matched', alias: v.alias, round });
+        this.send(self.ws, { type: 'matched', alias: v.alias, round, conversation });
       }
     }
     if (Number.isFinite(retry)) await this.ctx.storage.setAlarm(retry);
