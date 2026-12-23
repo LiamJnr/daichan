@@ -1,4 +1,5 @@
 import './style.css';
+import { chanCheck } from './check.js';
 import './onboarding.css';
 
 const icons = {
@@ -19,7 +20,7 @@ let alias = sessionStorage.getItem('daichan-alias') || names[Math.floor(Math.ran
 sessionStorage.setItem('daichan-alias', alias);
 let selected = new Set(JSON.parse(sessionStorage.getItem('daichan-genres') || '[]'));
 let conversation, typingTimer, idleTimer, lastSignal = 0;
-let round, presence = '';
+let round, myTopic, presence = '';
 let screen = 'welcome', socket, partner = '', messages = [], demo = false, timer, attempt = 0;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const brand = () => `<div class="brand"><img src="/art/daichan.svg" alt="" width="38" height="38"><span>DaiChan</span></div>`;
@@ -90,7 +91,7 @@ function resetChat() {
   conversation = null;
   messages = [];
 }
-function chat(id) {
+function chat(id, topic) {
   resetChat();
   if (/^[a-f0-9]{64}$/.test(id)) {
     conversation = 'daichan-chat-' + id;
@@ -100,7 +101,7 @@ function chat(id) {
     } catch { /* Storage may be unavailable in private browsing. */ }
   }
   screen = 'chat';
-  shell(`<section class="chat-panel"><div class="chat-head"><div class="avatar">✦</div><div><small>${demo ? 'Local preview' : 'Connected'}</small><strong>${escape(partner)}</strong></div>
+  shell(`<section class="chat-panel"><div class="chat-head"><div class="avatar">✦</div><div><small>${demo ? 'Local preview' : '✓ ' + escape(topic || 'Chan Check')}</small><strong>${escape(partner)}</strong></div>
   <button class="icon-button" data-action="report" aria-label="Report or block">${icon('flag')}</button></div>
   <small class="presence">${presence}</small><div class="messages" role="log" aria-live="polite"></div>
   <form class="composer"><input name="message" aria-label="Message" placeholder="Say hello…" maxlength="1000" autocomplete="off" required><button class="icon-button" aria-label="Send">${icon('send')}</button></form>
@@ -109,7 +110,9 @@ function chat(id) {
   for (const m of messages) renderMessage(box, m);
   box.insertAdjacentHTML('beforeend', messages.length
     ? '<p class="reunion">✦ You’ve met before! Welcome back.</p>'
-    : '<p class="empty">You’re connected. Say hello!</p>');
+    : topic && topic === myTopic && topic !== 'General Anime'
+      ? `<p class="empty">You both passed the ${escape(topic)} check. Who’s your favorite character?</p>`
+      : '<p class="empty">You’re connected. Say hello!</p>');
   box.scrollTop = box.scrollHeight;
 }
 function renderMessage(box, m) {
@@ -172,18 +175,32 @@ function disconnect() {
   demo = false;
 }
 async function find() {
-  disconnect(); messages = []; waiting();
+  disconnect();
+  const fromProfile = screen === 'setup';
+  if (fromProfile) {
+    const button = app.querySelector('[data-action=find]');
+    button.disabled = true;
+    button.textContent = 'One moment…';
+  } else waiting();
   const current = attempt;
   try {
-    const response = await fetch('/api/session', { method: 'POST' });
+    const response = await fetch('/api/session', { method: 'POST', signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error('Session unavailable');
-    if (screen !== 'waiting' || current !== attempt) return;
+    const session = await response.json();
+    if (current !== attempt) return;
+    myTopic = session.verified;
+    if (!session.verified) {
+      screen = 'check';
+      chanCheck(app, session.topics, () => { setup(); app.querySelector('#age').checked = true; }, find);
+      return;
+    }
   } catch {
-    if (screen !== 'waiting' || current !== attempt) return;
+    if (current !== attempt) return;
     setup();
     app.querySelector('.notice').innerHTML = 'Chat service is unavailable. Try again or <button class="text-button" data-action="demo">explore local preview</button>.';
     return;
   }
+  if (fromProfile) waiting();
   const url = new URL('/api/socket', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   socket = new WebSocket(url);
@@ -201,7 +218,7 @@ async function find() {
       clearTimeout(timer);
       resetChat(); round = null; partner = ''; presence = ''; waiting(true);
     }
-    if (data.type === 'matched') { clearTimeout(timer); round = data.round; partner = data.alias; chat(data.conversation); }
+    if (data.type === 'matched') { clearTimeout(timer); round = data.round; partner = data.alias; chat(data.conversation, data.topic); }
     if (data.type === 'message' && data.round === round && screen === 'chat') receive(data.text, data.mine === true);
     if (data.type === 'typing' && data.round === round && screen === 'chat') showTyping(data.active);
     if (data.type === 'warning' && screen === 'chat') {

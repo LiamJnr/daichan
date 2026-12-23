@@ -1,13 +1,24 @@
 import assert from 'node:assert/strict';
 
+import { bank } from '../worker/src/questions.js';
+
 const base = process.argv[2] || process.env.TEST_URL || 'http://127.0.0.1:5173';
 async function guest(alias) {
   const response = await fetch(base + '/api/session', { method: 'POST', headers: { Origin: base } });
   assert.equal(response.status, 200, 'session creation');
   const cookie = response.headers.get('set-cookie')?.split(';')[0];
   assert.ok(cookie, 'session cookie');
+  const topic = 'One Piece';
+  const post = body => fetch(base + '/api/check', {method:'POST', headers: {
+    Cookie: cookie, Origin: base, 'Content-Type':'application/json'
+  }, body: JSON.stringify(body)});
+  const {id, cards} = await (await post({topic})).json();
+  const answers = cards.map(q => q.options.indexOf(bank(topic).flat().find(row=>row.prompt===q.prompt).answer));
+  const grade = await post({id, answers});
+  assert.equal((await grade.json()).score, 3);
+  const pass = grade.headers.get('set-cookie').split(';')[0];
   const ws = new WebSocket(base.replace(/^http/, 'ws') + '/api/socket', {
-    headers: { Cookie: cookie, Origin: base }
+    headers: { Cookie: cookie + '; ' + pass, Origin: base }
   });
   const events = [];
   ws.addEventListener('message', event => events.push(JSON.parse(event.data)));
@@ -29,6 +40,7 @@ async function waitFor(events, type) {
 async function pair(x,y) {
   const left = await waitFor(x.events, 'matched');
   assert.equal(left.alias, y.alias);
+  assert.equal(left.topic, 'One Piece');
   const right = await waitFor(y.events, 'matched');
   assert.equal(right.alias, x.alias);
   assert.ok(left.round);

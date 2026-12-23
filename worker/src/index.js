@@ -1,3 +1,6 @@
+import { topics } from './questions.js';
+import { check } from './check.js';
+
 const GENRES = new Set(['Action', 'Adventure', 'Comedy', 'Mystery', 'Sci-Fi', 'Horror', 'Sports', 'Romance', 'Ecchi', 'Isekai', 'Slice of Life', 'Shonen', 'Fantasy']);
 const json = (body, status = 200, headers = {}) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', ...headers } });
 const encode = bytes => Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
@@ -8,9 +11,17 @@ async function sign(id, secret) {
 async function identity(request, secret) {
   const cookie = request.headers.get('Cookie')?.match(/(?:^|;\s*)dc_session=([a-f0-9-]+)\.([a-f0-9]{64})(?:;|$)/);
   if (!cookie) return null;
+  return await validSignature(cookie[1], cookie[2], secret) ? cookie[1] : null;
+}
+async function validSignature(value, signature, secret) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
-  const bytes = Uint8Array.from(cookie[2].match(/../g), x => parseInt(x, 16));
-  return await crypto.subtle.verify('HMAC', key, bytes, new TextEncoder().encode(cookie[1])) ? cookie[1] : null;
+  const bytes = Uint8Array.from(signature.match(/../g), x => parseInt(x, 16));
+  return crypto.subtle.verify('HMAC', key, bytes, new TextEncoder().encode(value));
+}
+async function verifiedTopic(request, id, secret) {
+  const pass = request.headers.get('Cookie')?.match(/(?:^|;\s*)dc_check=(\d+)\.([a-f0-9]{64})(?:;|$)/);
+  const topic = pass && topics[Number(pass[1])];
+  return topic && await validSignature('check:' + id + ':' + topic, pass[2], secret) ? topic : null;
 }
 export default {
   async fetch(request, env) {
@@ -21,12 +32,29 @@ export default {
     if (url.pathname === '/api/session' && request.method === 'POST') {
       const id = await identity(request, env.SESSION_SECRET) || crypto.randomUUID();
       const signature = await sign(id, env.SESSION_SECRET);
-      return json({ ok: true }, 200, { 'Set-Cookie': `dc_session=${id}.${signature}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${url.protocol === 'https:' ? '; Secure' : ''}` });
+      return json({ ok: true, topics, verified: await verifiedTopic(request, id, env.SESSION_SECRET) }, 200, { 'Set-Cookie': `dc_session=${id}.${signature}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${url.protocol === 'https:' ? '; Secure' : ''}` });
+    }
+    if (url.pathname === '/api/check' && request.method === 'POST') {
+      const id = await identity(request, env.SESSION_SECRET);
+      if (!id || !origin) return json({}, 401);
+      if (Number(request.headers.get('content-length')) > 1024) return json({}, 413);
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== 'object') return json({}, 400);
+      const quiz = env.MATCH.get(env.MATCH.idFromName('quiz:' + id));
+      const result = await quiz.fetch('https://internal/quiz', { method: 'POST', body: JSON.stringify(body) });
+      const data = await result.json();
+      if (!data.topic) return json(data, data.status || 200);
+      const signature = await sign('check:' + id + ':' + data.topic, env.SESSION_SECRET);
+      const token = topics.indexOf(data.topic) + '.' + signature;
+      return json(data, 200, { 'Set-Cookie': 'dc_check=' + token + '; Path=/; HttpOnly; SameSite=Strict' + (url.protocol === 'https:' ? '; Secure' : '') });
     }
     if (url.pathname === '/api/socket' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const id = await identity(request, env.SESSION_SECRET);
       if (!id || !origin) return json({ error: 'Session required.' }, 401);
+      const topic = await verifiedTopic(request, id, env.SESSION_SECRET);
+      if (!topic) return json({ error: 'Pass the Chan Check first.' }, 403);
       const headers = new Headers(request.headers);
+      headers.set('X-DaiChan-Topic', String(topics.indexOf(topic)));
       headers.set('X-DaiChan-Session', id);
       return env.MATCH.get(env.MATCH.idFromName('beta')).fetch(new Request(request, { headers }));
     }
@@ -42,6 +70,10 @@ export default {
 export class MatchService {
   constructor(ctx, env) { this.ctx = ctx; this.secret = env.SESSION_SECRET; }
   async fetch(request) {
+    if (new URL(request.url).pathname === '/quiz') {
+      const body = await request.json();
+      return this.ctx.blockConcurrencyWhile(async () => json(await check(this.ctx.storage, body)));
+    }
     if (new URL(request.url).pathname === '/reports') {
       const entries = await this.ctx.storage.list({ prefix: 'report:', limit: 100 });
       return json([...entries.values()]);
@@ -51,7 +83,7 @@ export class MatchService {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ id, connection: crypto.randomUUID(), state: 'new', recent: [], sent: 0, window: Date.now() });
+    server.serializeAttachment({ id, topic: topics[Number(request.headers.get('X-DaiChan-Topic'))], connection: crypto.randomUUID(), state: 'new', recent: [], sent: 0, window: Date.now() });
     return new Response(null, { status: 101, webSocket: client });
   }
   send(ws, data) { try { ws.send(JSON.stringify(data)); } catch {} }
@@ -152,9 +184,9 @@ export class MatchService {
         const recent = a.history?.includes(b.id) || b.history?.includes(a.id);
         const until = Math.max(a.last === b.id ? a.until : 0, b.last === a.id ? b.until : 0);
         if (until > Date.now()) { retry = Math.min(retry, until); continue; }
-        eligible.push({ right, recent: Number(!!recent), overlap: b.genres.filter(g => a.genres.includes(g)).length });
+        eligible.push({ right, recent: Number(!!recent), overlap: (a.topic === b.topic ? 3 : 0) + b.genres.filter(g => a.genres.includes(g)).length });
       }
-      eligible.sort((x,y) => x.recent - y.recent || x.right.a.since - y.right.a.since || y.overlap - x.overlap);
+      eligible.sort((x,y) => x.recent - y.recent || Math.floor(x.right.a.since / 5000) - Math.floor(y.right.a.since / 5000) || y.overlap - x.overlap || x.right.a.since - y.right.a.since);
       if (!eligible.length) continue;
       const { right } = eligible[0];
       const round = crypto.randomUUID();
@@ -165,7 +197,7 @@ export class MatchService {
         u.history = [v.id, ...(u.history || []).filter(id => id !== v.id)].slice(0, 5);
         Object.assign(u, { state: 'matched', peer: v.connection, round });
         self.ws.serializeAttachment(u);
-        this.send(self.ws, { type: 'matched', alias: v.alias, round, conversation });
+        this.send(self.ws, { type: 'matched', alias: v.alias, topic: v.topic, round, conversation });
       }
     }
     if (Number.isFinite(retry)) await this.ctx.storage.setAlarm(retry);
@@ -173,7 +205,12 @@ export class MatchService {
     const searching = new Set(active.filter(x => x.a.state === 'waiting').map(x => x.a.id)).size;
     for (const {ws} of active) this.send(ws, { type: 'presence', online, searching });
   }
-  alarm() { return this.ctx.blockConcurrencyWhile(() => this.match()); }
+  async alarm() {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      if (await this.ctx.storage.get('quiz')) await this.ctx.storage.delete('quiz');
+      else await this.match();
+    });
+  }
   end(ws, skip = false) {
     return this.ctx.blockConcurrencyWhile(async () => {
       const a = this.attachment(ws);
