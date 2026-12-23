@@ -1,0 +1,9 @@
+{
+  "name": "daichan-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "MATCH", "class_name": "MatchService" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchService"] }]
+}

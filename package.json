@@ -1,0 +1,17 @@
+{
+  "name": "daichan",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --configLoader native",
+    "build": "vite build --configLoader native",
+    "preview": "vite preview --configLoader native",
+    "api": "wrangler dev --config worker/wrangler.jsonc",
+    "test:chat": "node tests/chat-smoke.js",
+    "deploy:api": "wrangler deploy --config worker/wrangler.jsonc"
+  },
+  "devDependencies": {
+    "vite": "^7.0.0",
+    "wrangler": "^4.0.0"
+  }
+}
