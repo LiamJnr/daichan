@@ -54,26 +54,32 @@
 }
 .lockup img { width: 64px; height: 64px; border: 3px solid black; border-radius: 17px; }
 .friends {
-  position: absolute; top: 25%; left: 50%; width: 430px; height: 300px;
-  transform: translateX(-50%) scale(min(1, calc(100vw / 430px), calc((100svh - 220px) / 600px)));
-  transform-origin: top center;
+  /* Keep the arc legible in landscape while respecting the available width. */
+  --s: min(1px, 100vw / 430, max(.72px, (100svh - 220px) / 600));
+  position: absolute; top: 25%; left: 50%;
+  width: calc(430 * var(--s)); height: calc(300 * var(--s));
+  transform: translateX(-50%);
 }
 .face {
-  position: absolute; width: 86px; height: 86px; border-radius: 50%;
-  border: 6px solid white; background: var(--neutral); overflow: hidden;
+  position: absolute; width: calc(86 * var(--s)); height: calc(86 * var(--s));
+  border-radius: 50%; border: calc(6 * var(--s)) solid white;
+  background: var(--neutral); overflow: hidden;
 }
-.left { top: 43px; left: 48px; }
-.chan { left: 172px; }
-.right { top: 43px; right: 48px; }
-.edge { left: -58px; top: 113px; }
-.far { left: 402px; }
-.you { left: 172px; top: 166px; }
-.tag { position: absolute; color: white; padding: 0 9px; border-radius: 20px; }
-.tag svg { position: absolute; top: -29px; width: 20px; }
-.chan-tag { top: 116px; left: 201px; background: var(--purple); }
-.chan-tag svg { left: 10px; color: var(--purple); }
-.you-tag { top: 275px; left: 155px; background: black; }
-.you-tag svg { left: 13px; color: black; transform: scaleX(-1); }
+.left { top: calc(43 * var(--s)); left: calc(48 * var(--s)); }
+.chan { top: 0; left: calc(172 * var(--s)); }
+.right { top: calc(43 * var(--s)); right: calc(48 * var(--s)); }
+.edge { left: calc(-58 * var(--s)); top: calc(113 * var(--s)); }
+.far { left: calc(402 * var(--s)); }
+.you { left: calc(172 * var(--s)); top: calc(166 * var(--s)); }
+.tag {
+  position: absolute; color: white; font-size: calc(16 * var(--s));
+  padding: 0 calc(9 * var(--s)); border-radius: calc(20 * var(--s));
+}
+.tag svg { position: absolute; top: calc(-29 * var(--s)); width: calc(20 * var(--s)); }
+.chan-tag { top: calc(116 * var(--s)); left: calc(201 * var(--s)); background: var(--purple); }
+.chan-tag svg { left: calc(10 * var(--s)); color: var(--purple); }
+.you-tag { top: calc(275 * var(--s)); left: calc(155 * var(--s)); background: black; }
+.you-tag svg { left: calc(13 * var(--s)); color: black; transform: scaleX(-1); }
 .intro-copy { position: relative; margin-top: calc(7.62 * var(--vh)); text-align: center; background: var(--paper); padding: calc(9.33 * var(--vh)) 10px max(env(safe-area-inset-bottom), calc(3.43 * var(--vh))); }
 .intro-copy::before { content: ''; position: absolute; left: -33%; width: 166%; bottom: 100%; height: calc(7.62 * var(--vh) + 1px); margin-bottom: -1px; background: var(--paper); clip-path: ellipse(50% 500% at 50% 500%); }
 .intro-copy p { font-size: calc(3.72 * var(--unit)); letter-spacing: -.02em; color: #808080; margin: calc(2.47 * var(--vh)) 0 calc(6.76 * var(--vh)); }
